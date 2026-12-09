@@ -120,7 +120,9 @@ public struct ClaudeCLI: ClaudeRunning {
     public init(runner: CommandRunning, claudePath: String, environment: [String: String], runsDir: URL) {
         self.runner = runner
         self.claudePath = claudePath
-        self.environment = environment
+        // -p connects MCP servers in the background; slow claude.ai connectors (Slack, Atlassian) are still
+        // connecting when a short run ends, so their tools never appear unless the run waits for them.
+        self.environment = environment.merging(["MCP_CONNECTION_NONBLOCKING": "false"]) { current, _ in current }
         self.runsDir = runsDir
     }
 

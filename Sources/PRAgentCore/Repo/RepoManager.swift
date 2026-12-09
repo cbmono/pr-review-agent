@@ -199,7 +199,8 @@ public actor GitRepoManager: RepoManaging {
 
     @discardableResult
     private func git(_ mirror: URL?, _ subcommand: [String], timeout: Duration, allowedExit: Set<Int32> = [0]) async throws -> CommandResult {
-        let arguments = (mirror.map { ["-C", $0.path] } ?? []) + gitOptions + subcommand
+        // --git-dir, not -C: a global safe.bareRepository=explicit refuses a bare repo found by discovery.
+        let arguments = (mirror.map { ["--git-dir", $0.path] } ?? []) + gitOptions + subcommand
         var env = try await environment()
         env["GIT_TERMINAL_PROMPT"] = "0"
         let result = try await runner.run(gitPath, arguments, cwd: nil, environment: env, stdin: nil, timeout: timeout)
