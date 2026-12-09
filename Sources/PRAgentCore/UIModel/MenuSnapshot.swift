@@ -136,6 +136,7 @@ public enum MenuSnapshotBuilder {
             case .stuckThread: detail = "\(round) · waiting on something outside the PR"; actions = [.open, .settle, .approveNow, .reReview, .handsOff]
             case .reviewDismissed: detail = "\(round) · review dismissed"; actions = [.open, .reReview, .handsOff]
             case .runFailures: detail = "\(round) · review failed 3 times"; actions = [.open, .retry, .reReview, .handsOff]
+            case .tooManyRounds: detail = "\(round) · too many rounds without settling"; actions = [.open, .retry, .reReview, .handsOff]
             default: detail = round; actions = [.open, .reReview, .handsOff]
             }
         case .blocking:

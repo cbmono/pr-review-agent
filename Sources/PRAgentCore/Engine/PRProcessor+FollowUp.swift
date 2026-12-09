@@ -28,6 +28,7 @@ extension PRProcessor {
                 deps.log?.info("\(key.id) follow-up waits for the usage limit")
                 return
             }
+            if trigger.newCommits, try await roundCapReached(&record, config: config) { return }
             guard try await judge(
                 &record, open, closed: closed, settled: settled, replies: replies, asked: asked, newCommits: trigger.newCommits,
                 snapshot, config: config)
@@ -107,6 +108,7 @@ extension PRProcessor {
                 key, open, outcome, closed: closed, replies: replies, held: held, newCommits: newCommits, snapshot, config: config)
             // A held thread is judged again with the diff next pass; reply-only, `fixed` would be impossible.
             if held.isEmpty { record.reviewedSha = snapshot.headSha }
+            if newCommits { countCommitRound(key) }
             let seen = replies.values.joined().map(\.id) + asked.flatMap(\.newReplies).map(\.id)
             record.lastSeenCommentId = max(record.lastSeenCommentId, seen.max() ?? 0)
             if findings.isEmpty {

@@ -49,6 +49,8 @@ public enum EscalationReason: String, Codable, Sendable {
     /// A thread the author answered stayed open through `Limits.stuckRounds` commit rounds: it likely waits on
     /// something outside the PR (a ticket, an RFC, another team).
     case stuckThread = "stuck_thread"
+    /// `Limits.maxRounds` review rounds with new commits and the PR has not settled.
+    case tooManyRounds = "too_many_rounds"
 
     /// Raised on one thread, which the user settles.
     public var isAboutThread: Bool {

@@ -61,9 +61,10 @@ extension TickEngine {
     public func retry(_ key: PRKey) async throws {
         try await exclusive(key) {
             var record = try self.existing(key)
-            guard record.state == .escalated, record.escalation == .runFailures else {
-                throw ManualActionError.notAllowed("PR did not escalate on run failures")
+            guard record.state == .escalated, record.escalation == .runFailures || record.escalation == .tooManyRounds else {
+                throw ManualActionError.notAllowed("PR did not escalate on run failures or rounds")
             }
+            try self.deps.state.setCursor(Cursor.commitRounds(key), nil)
             record.failures = 0
             record.state = record.previousState ?? .new
             record.escalation = nil
@@ -104,6 +105,7 @@ extension TickEngine {
             try self.deps.state.setCursor(Cursor.ticket(key), nil)
             try self.deps.state.setCursor(Cursor.ticketTries(key), nil)
             try self.deps.state.clearOpenStreaks(key)
+            try self.deps.state.setCursor(Cursor.commitRounds(key), nil)
         }
     }
 

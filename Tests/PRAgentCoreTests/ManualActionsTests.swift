@@ -218,7 +218,7 @@ struct ManualActionsTests {
     @Test func test_retry_wrongReason_notAllowed() async throws {
         let h = try EngineHarness.make()
         try tracked(h, .escalated, escalation: .tooLarge)
-        await #expect(throws: ManualActionError.notAllowed("PR did not escalate on run failures")) {
+        await #expect(throws: ManualActionError.notAllowed("PR did not escalate on run failures or rounds")) {
             try await h.engine.retry(key)
         }
     }

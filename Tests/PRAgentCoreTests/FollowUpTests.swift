@@ -12,9 +12,10 @@ struct FollowUpTests {
     let fD = Finding(path: "src/a.ts", line: 4, category: .design, comment: "Copies fetchDependency.")
 
     /// A PR blocked at h1 by a first review with `findings` (threads T1001, T1002, … in finding order), 5 minutes on.
-    private func blocked(_ findings: [Finding], mode: Mode = .live) async throws -> EngineHarness {
+    private func blocked(_ findings: [Finding], mode: Mode = .live, maxRounds: Int = 25) async throws -> EngineHarness {
         var h = try EngineHarness.make()
         h.config.mode = mode
+        h.config.limits.maxRounds = maxRounds
         h.post()
         h.open()
         h.reviewer.reviews = [FakeReviewer.changes(findings)]
@@ -189,6 +190,36 @@ struct FollowUpTests {
 
     @Test func test_stuck_authorReplyResetsCount() async throws {
         let h = try await stuckRounds(replied: true, replyOnlyRounds: 1)
+        #expect(try h.state.record(key)?.state == .changesRequested)
+    }
+
+    @Test func test_roundCap_escalatesBeforeTheNextCommitRound() async throws {
+        let h = try await blocked([f1], maxRounds: 2)
+        push(h)
+        h.reviewer.followUps = [judged([("T1001", .open)]), judged([("T1001", .open)])]
+        _ = await h.tick()
+        push(h, "h3")
+        h.advance(300)
+        _ = await h.tick()
+        #expect(h.reviewer.followUpCalls == 1)
+        let r = try #require(try h.state.record(key))
+        #expect(r.state == .escalated)
+        #expect(r.escalation == .tooManyRounds)
+    }
+
+    @Test func test_roundCap_ignoresReplyOnlyRounds() async throws {
+        let h = try await blocked([f1], maxRounds: 2)
+        for id in [Int64(9_000), 9_001] {
+            try reply(h, on: "T1001", id: id, "Working on it.")
+            h.reviewer.followUps = [judged([("T1001", .open)])]
+            h.advance(300)
+            _ = await h.tick()
+        }
+        push(h)
+        h.reviewer.followUps = [judged([("T1001", .open)])]
+        h.advance(300)
+        _ = await h.tick()
+        #expect(h.reviewer.followUpCalls == 3)
         #expect(try h.state.record(key)?.state == .changesRequested)
     }
 

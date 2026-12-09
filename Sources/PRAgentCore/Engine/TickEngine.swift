@@ -336,6 +336,8 @@ enum Cursor {
     static let jiraMissed = "jira_missed"
     /// Head SHA already checked for touching a stuck thread's file.
     static func stuckChecked(_ key: PRKey) -> String { "stuck_checked:\(key.id)" }
+    /// Review rounds with new commits since the first review, Resume or Re-review.
+    static func commitRounds(_ key: PRKey) -> String { "commit_rounds:\(key.id)" }
     /// Epoch seconds of the last manual release (Settle and resume, Retry); escalation dedupe restarts there.
     static func released(_ key: PRKey) -> String { "released:\(key.id)" }
     /// Epoch seconds of a re-review reopen; the re-review is pending until the agent approves after it.

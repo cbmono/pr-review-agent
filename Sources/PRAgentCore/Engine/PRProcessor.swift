@@ -173,6 +173,7 @@ struct PRProcessor: Sendable {
             deps.log?.info("\(record.key.id) review waits for the usage limit")
             return
         }
+        if try await roundCapReached(&record, config: config) { return }
         let ticket = await ticket(record.key, snapshot)
         let step: PipelineStep
         do {
@@ -210,6 +211,7 @@ struct PRProcessor: Sendable {
             let before = record
             record.rounds += 1
             record.reviewedSha = snapshot.headSha
+            countCommitRound(record.key)
             record.failures = 0
             record.lastError = nil
             let findings = reviewed.toPost
@@ -501,6 +503,7 @@ struct PRProcessor: Sendable {
         case .fixDeferred: "fix moved to a later PR"
         case .closedUnfixed: "closed without a fix"
         case .stuckThread: "thread waiting on something outside the PR"
+        case .tooManyRounds: "too many review rounds without settling"
         }
     }
 
@@ -676,6 +679,17 @@ struct PRProcessor: Sendable {
             }
             return nil
         }
+    }
+
+    /// Escalates instead of starting a review round with new commits once `maxRounds` have run.
+    func roundCapReached(_ record: inout PRRecord, config: AgentConfig) async throws -> Bool {
+        guard (cursorInt(Cursor.commitRounds(record.key)) ?? 0) >= config.limits.maxRounds else { return false }
+        try await escalate(&record, .tooManyRounds, config: config)
+        return true
+    }
+
+    func countCommitRound(_ key: PRKey) {
+        try? deps.state.setCursor(Cursor.commitRounds(key), String((cursorInt(Cursor.commitRounds(key)) ?? 0) + 1))
     }
 
     private func cursorInt(_ name: String) -> Int? {
