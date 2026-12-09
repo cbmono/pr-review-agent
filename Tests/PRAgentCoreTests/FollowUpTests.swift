@@ -126,6 +126,27 @@ struct FollowUpTests {
         #expect(h.github.submitted.count == 1)
     }
 
+    /// monorepo#4926: the author asked a question in a thread while the follow-up judging it was running.
+    @Test func test_replyDuringRun_holdsResolveAndApproval() async throws {
+        let h = try await blocked([f1])
+        push(h)
+        try seenLongAgo(h)
+        let before = try #require(h.github.snapshots[key])
+        try reply(h, on: "T1001", id: 9_000, "Fixed. Should the comment go in a follow-up PR?")
+        let after = try #require(h.github.snapshots[key])
+        h.github.queueSnapshots(key, [before, after])
+        h.reviewer.followUps = [judged([("T1001", .fixed)])]
+
+        _ = await h.tick()
+
+        #expect(h.github.resolved.isEmpty)
+        #expect(h.github.submitted.map(\.2) == [.requestChanges])
+        #expect(h.github.prComments.isEmpty)
+        let r = try #require(try h.state.record(key))
+        #expect(r.reviewedSha == "h1")
+        #expect(try h.state.threads(for: key).map(\.status) == [.open])
+    }
+
     @Test func test_fixIntroducesNewBug_postsNewReview_staysBlocked() async throws {
         let h = try await blocked([f1])
         push(h)

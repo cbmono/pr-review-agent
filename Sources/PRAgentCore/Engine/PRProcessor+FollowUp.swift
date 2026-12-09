@@ -90,7 +90,12 @@ extension PRProcessor {
             for answer in outcome.answers {
                 await postAnswer(key, threadNodeId: answer.nodeId, body: answer.reply, mode: config.mode)
             }
-            if let (reason, thread) = try await applyJudgements(key, open, outcome, closed: closed, replies: replies, mode: config.mode) {
+            let held = try await repliedDuringRun(key, open, seen: newestCommentId(snapshot), config: config)
+            if !held.isEmpty {
+                deps.log?.info("\(key.id) resolve held: reply during the run in \(held.sorted().joined(separator: ", "))")
+            }
+            if let (reason, thread) = try await applyJudgements(
+                key, open, outcome, closed: closed, replies: replies, held: held, mode: config.mode) {
                 // reviewedSha and lastSeenCommentId stay put, so after "Settle and resume" the commits are reviewed and
                 // the replies the user still decides on are judged again; replies judged otherwise are not (judgedReplies).
                 record.escalatedThreadId = thread
@@ -98,7 +103,8 @@ extension PRProcessor {
                 return false
             }
             let findings = notRaised(commentable(outcome.newFindings, key, in: diff), key, threads: open + resolved, config: config)
-            record.reviewedSha = snapshot.headSha
+            // A held thread is judged again with the diff next pass; reply-only, `fixed` would be impossible.
+            if held.isEmpty { record.reviewedSha = snapshot.headSha }
             let seen = replies.values.joined().map(\.id) + asked.flatMap(\.newReplies).map(\.id)
             record.lastSeenCommentId = max(record.lastSeenCommentId, seen.max() ?? 0)
             if findings.isEmpty {
@@ -151,7 +157,7 @@ extension PRProcessor {
     /// disputed one, else the first fix deferred in an area that is the user's call, else the first closed again unfixed.
     private func applyJudgements(
         _ key: PRKey, _ open: [ThreadRecord], _ outcome: FollowUpOutcome, closed: Set<String>, replies: [String: [CommentInfo]],
-        mode: Mode
+        held: Set<String> = [], mode: Mode
     ) async throws -> (EscalationReason, String)? {
         let judgements = Dictionary(outcome.judgements.map { ($0.nodeId, $0) }, uniquingKeysWith: { a, _ in a })
         var disputed: String?, deferred: String?, unfixed: String?
@@ -200,12 +206,25 @@ extension PRProcessor {
                 if isClosed { try markResolved(thread, .authorResolved) }
                 continue
             }
+            if held.contains(thread.nodeId) { continue }
             try await deps.writer.resolve(key, threadNodeId: thread.nodeId, mode: mode)
             try markResolved(thread, resolution)
         }
         if let disputed { return (.replyNotConvincing, disputed) }
         if let deferred { return (.fixDeferred, deferred) }
         return unfixed.map { (.closedUnfixed, $0) }
+    }
+
+    /// Open threads that got a comment from someone else after `seen`, the newest comment the run was shown.
+    private func repliedDuringRun(_ key: PRKey, _ open: [ThreadRecord], seen: Int64, config: AgentConfig) async throws -> Set<String> {
+        let fresh = try await deps.github.snapshot(key)
+        let viewer = try await deps.github.viewerLogin()
+        let ids = Set(open.map(\.nodeId))
+        return Set(fresh.threads.filter { t in
+            ids.contains(t.nodeId) && t.comments.contains {
+                $0.id > seen && $0.author.caseInsensitiveCompare(viewer) != .orderedSame && !config.isBot($0.author)
+            }
+        }.map(\.nodeId))
     }
 
     /// Reopens a thread the author closed without a fix and says why; the next close goes to the user.

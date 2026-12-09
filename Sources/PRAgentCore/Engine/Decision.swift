@@ -129,18 +129,33 @@ private func otherApprover(_ i: DecisionInput) -> String? {
 /// comment the viewer already replied to (by hand, or an earlier answer) is answered: only the newer ones count.
 /// A reply already judged is skipped, so a round after Settle does not judge it again.
 private func freshReplies(_ threads: [ThreadRecord], _ i: DecisionInput) -> [String: [CommentInfo]] {
-    let snapshotThreads = Dictionary(i.snapshot.threads.map { ($0.nodeId, $0) }, uniquingKeysWith: { a, _ in a })
+    unjudgedReplies(
+        threads: threads, snapshot: i.snapshot, viewer: i.viewer, config: i.config,
+        lastSeenCommentId: i.record.lastSeenCommentId, judgedReplies: i.judgedReplies)
+}
+
+/// `freshReplies` on any snapshot: also checked right before a write, against a snapshot read after the Claude run.
+public func unjudgedReplies(
+    threads: [ThreadRecord], snapshot: PRSnapshot, viewer: String, config: AgentConfig, lastSeenCommentId: Int64,
+    judgedReplies: [String: Int64]
+) -> [String: [CommentInfo]] {
+    let snapshotThreads = Dictionary(snapshot.threads.map { ($0.nodeId, $0) }, uniquingKeysWith: { a, _ in a })
     var replies: [String: [CommentInfo]] = [:]
     for thread in threads {
         guard let live = snapshotThreads[thread.nodeId] else { continue }
         let settled = thread.status != .open || live.isResolved
-        let answered = settled ? live.comments.last { isViewer($0.author, i.viewer) }?.id ?? 0 : 0
+        let answered = settled ? live.comments.last { isViewer($0.author, viewer) }?.id ?? 0 : 0
         let fresh = live.comments.filter {
-            !isViewer($0.author, i.viewer) && !i.config.isBot($0.author) && $0.id > max(i.record.lastSeenCommentId, answered, i.judgedReplies[thread.nodeId] ?? 0)
+            !isViewer($0.author, viewer) && !config.isBot($0.author) && $0.id > max(lastSeenCommentId, answered, judgedReplies[thread.nodeId] ?? 0)
         }
         if !fresh.isEmpty { replies[thread.nodeId] = fresh }
     }
     return replies
+}
+
+/// The newest comment id in any thread of the snapshot, 0 when there is none.
+func newestCommentId(_ s: PRSnapshot) -> Int64 {
+    s.threads.flatMap(\.comments).map(\.id).max() ?? 0
 }
 
 /// Replies in settled threads (suggestions, threads the author resolved) carry questions to answer, never a verdict.

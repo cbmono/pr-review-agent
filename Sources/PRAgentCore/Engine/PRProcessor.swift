@@ -323,6 +323,15 @@ struct PRProcessor: Sendable {
     func approveIfSafe(_ record: inout PRRecord, config: AgentConfig) async throws {
         guard let sha = record.reviewedSha else { return }
         let fresh = try await deps.github.snapshot(record.key)
+        let viewer = try await deps.github.viewerLogin()
+        let threads = try deps.state.threads(for: record.key)
+        let pending = unjudgedReplies(
+            threads: threads, snapshot: fresh, viewer: viewer, config: config,
+            lastSeenCommentId: record.lastSeenCommentId, judgedReplies: try judgedReplies(record.key, threads))
+        guard pending.isEmpty else {
+            deps.log?.info("\(record.key.id) approval held: unjudged reply in \(pending.keys.sorted().joined(separator: ", "))")
+            return
+        }
         let now = deps.clock()
         let ci = ciState(fresh, now: now, headSeenAt: try headSeenAt(record.key, sha: fresh.headSha, now: now))
         guard fresh.lifecycle == .open, fresh.headSha == sha, ci == .green else {
@@ -332,7 +341,6 @@ struct PRProcessor: Sendable {
             }
             return
         }
-        let viewer = try await deps.github.viewerLogin()
         // A suggestion never holds approval; its label also covers one whose thread was never mapped to a node id.
         let suggestions = Set(try deps.state.threads(for: record.key).filter { $0.resolution == .suggestion }.map(\.nodeId))
         let own = fresh.threads.filter {
