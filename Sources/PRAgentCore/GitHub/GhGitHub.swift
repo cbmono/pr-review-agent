@@ -44,6 +44,26 @@ public final class GhGitHub: GitHubAPI, @unchecked Sendable {
     /// Pages of checks past this many stay unread, and the snapshot says so (`checksTruncated`).
     private static let maxCheckPages = 10
 
+    public func probe(_ keys: [PRKey]) async throws -> [PRKey: String] {
+        var out: [PRKey: String] = [:]
+        for start in stride(from: 0, to: keys.count, by: PRProbe.batchSize) {
+            let chunk = Array(keys[start..<min(start + PRProbe.batchSize, keys.count)])
+            let q = PRProbe.query(chunk)
+            var args = ["api", "graphql", "-f", "query=\(q.query)"]
+            for (name, value) in q.strings.sorted(by: { $0.key < $1.key }) { args += ["-f", "\(name)=\(value)"] }
+            for (name, value) in q.ints.sorted(by: { $0.key < $1.key }) { args += ["-F", "\(name)=\(value)"] }
+            let result = try await gh(args)
+            do { out.merge(try PRProbe.parse(result.stdout, chunk)) { a, _ in a } }
+            catch { throw GitHubError.decode("\(error)") }
+        }
+        return out
+    }
+
+    public func rateLimitRemaining() async throws -> Int? {
+        let out = try await gh(["api", "rate_limit", "--jq", "[.resources.core.remaining, .resources.graphql.remaining] | min"])
+        return Int(out.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
     public func snapshot(_ key: PRKey) async throws -> PRSnapshot {
         let out = try await gh(["api", "graphql", "-f", "query=\(PRSnapshotParser.query)",
                                 "-f", "owner=\(key.owner)", "-f", "repo=\(key.repo)", "-F", "number=\(key.number)"])

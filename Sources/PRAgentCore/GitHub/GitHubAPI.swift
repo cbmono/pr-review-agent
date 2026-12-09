@@ -34,6 +34,10 @@ public enum GitHubError: Error, Equatable, Sendable {
 public protocol GitHubAPI: Sendable {
     func viewerLogin() async throws -> String
     func snapshot(_ key: PRKey) async throws -> PRSnapshot
+    /// Change fingerprints for many PRs in one call per 50 (see `PRProbe`); a PR GitHub did not return is left out.
+    func probe(_ keys: [PRKey]) async throws -> [PRKey: String]
+    /// The lower of the REST and GraphQL budgets left this hour; nil when unknown. Reading it costs nothing.
+    func rateLimitRemaining() async throws -> Int?
     func submitReview(_ key: PRKey, commitId: String, event: ReviewEvent, body: String?, comments: [ReviewComment]) async throws -> SubmittedReview
     func resolveThread(nodeId: String) async throws
     func unresolveThread(nodeId: String) async throws
@@ -50,6 +54,9 @@ public protocol GitHubAPI: Sendable {
 }
 
 extension GitHubAPI {
+    public func probe(_ keys: [PRKey]) async throws -> [PRKey: String] { [:] }
+    public func rateLimitRemaining() async throws -> Int? { nil }
+
     public func status(_ key: PRKey) async throws -> PRStatus {
         let s = try await snapshot(key)
         return PRStatus(lifecycle: s.lifecycle, closedAt: s.closedAt, outdatedThreads: Set(s.threads.filter(\.isOutdated).map(\.nodeId)))

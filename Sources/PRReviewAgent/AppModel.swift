@@ -65,7 +65,7 @@ final class AppModel {
             autoApproveOn: false, slackConnected: nil, now: Date())
     }
 
-    /// Idempotent. Runs a tick at once, then one every `tickMinutes`.
+    /// Idempotent. Runs a tick at once, then one every `tickMinutes`, with a quick check every minute in between.
     func start() {
         guard engine == nil, startError == nil else { return }
         do {
@@ -91,7 +91,15 @@ final class AppModel {
             while !Task.isCancelled {
                 let started = ContinuousClock.now
                 await tick()
-                try? await Task.sleep(for: TickSchedule.delay(tickMinutes: config.tickMinutes, elapsed: .now - started))
+                while !Task.isCancelled {
+                    let left = TickSchedule.delay(tickMinutes: config.tickMinutes, elapsed: .now - started)
+                    guard left > Self.quickCheckEvery else {
+                        try? await Task.sleep(for: left)
+                        break
+                    }
+                    try? await Task.sleep(for: Self.quickCheckEvery)
+                    await quickCheck()
+                }
             }
         }
     }
@@ -384,6 +392,20 @@ final class AppModel {
             slackConnected = summary.slackConnected
             log.info("tick: \(summary.prsSeen) PRs, \(summary.claudeRuns) Claude runs, \(summary.errors.count) errors")
         }
+        refresh()
+    }
+
+    private static let quickCheckEvery: Duration = .seconds(60)
+
+    /// One GitHub probe; only PRs that changed since the last one are read and acted on.
+    private func quickCheck() async {
+        guard let engine, !ticking, gate.begin() else { return }
+        defer { finishWork() }
+        let summary = await engine.quickCheck(config: config)
+        guard !summary.skipped, summary.prsSeen > 0 || !summary.errors.isEmpty else { return }
+        usageLimitedUntil = summary.usageLimitedUntil
+        loginExpired = summary.loginExpired
+        log.info("quick check: \(summary.prsSeen) PRs, \(summary.claudeRuns) Claude runs, \(summary.errors.count) errors")
         refresh()
     }
 

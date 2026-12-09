@@ -72,6 +72,14 @@ public actor TickEngine {
     private var unreadable: Set<PRKey> = []
     private var reportedReadFailures: Set<PRKey> = []
     private var reportedReactions: Set<String> = []
+    /// Change fingerprints of the active PRs, from the last probe; quick checks read only the PRs whose print moved.
+    private var prints: [PRKey: String] = [:]
+    private var quickRunning = false
+    private var viewer: String?
+    /// Quick checks stop while fewer calls than this are left in GitHub's hourly budget.
+    static let minRateRemaining = 1000
+    /// Changed PRs one quick check reads at most; the rest wait for the next one.
+    static let maxQuickPRs = 10
 
     public init(deps: EngineDeps) { self.deps = deps }
 
@@ -81,6 +89,8 @@ public actor TickEngine {
     func unclaim(_ key: PRKey) { inFlight.remove(key) }
 
     public func tick(config: AgentConfig) async -> TickSummary {
+        // A quick check takes seconds; the tick waits for it rather than being skipped.
+        while quickRunning { try? await Task.sleep(for: .milliseconds(200)) }
         guard !running else { return TickSummary(skipped: true) }
         running = true
         defer { running = false }
@@ -112,6 +122,9 @@ public actor TickEngine {
                 reportedReactions = []
             }
             let viewer = try await deps.github.viewerLogin()
+            self.viewer = viewer
+            // Before any PR is read, so a change made while this tick runs shows in the next quick check.
+            await takePrints()
             summary.errors += await reopenReRequested(viewer: viewer, config: config)
             let posts = await readSlack(config, &summary)
             var adopted: [PRKey] = []
@@ -142,6 +155,61 @@ public actor TickEngine {
         }
         finish(tickId, summary)
         return summary
+    }
+
+    /// Between ticks: one probe over the active PRs, then the usual step for each PR that changed since the last
+    /// probe. No Slack read. Skipped while a tick runs, while paused or waiting on Claude, and when GitHub's hourly
+    /// budget runs low.
+    public func quickCheck(config: AgentConfig) async -> TickSummary {
+        guard !running else { return TickSummary(skipped: true) }
+        if (try? deps.state.cursor(Cursor.paused)) == "1" { return TickSummary(skipped: true, paused: true) }
+        if let until = try? deps.state.usageLimitedUntil(), deps.clock() < until { return TickSummary(skipped: true) }
+        running = true
+        quickRunning = true
+        defer { running = false; quickRunning = false }
+
+        var summary = TickSummary()
+        do {
+            if let left = try await deps.github.rateLimitRemaining(), left < Self.minRateRemaining {
+                deps.log?.info("quick check skipped: \(left) GitHub calls left this hour")
+                return TickSummary(skipped: true)
+            }
+            let before = prints
+            guard let after = await takePrints() else { return summary }
+            let changed = after.filter { key, print in before[key].map { $0 != print } ?? false }.map(\.key)
+            let work = changed.sorted().prefix(Self.maxQuickPRs).map { ($0, nil as Candidate?) }
+            summary.prsSeen = work.count
+            guard !work.isEmpty else { return summary }
+            let viewer: String
+            if let cached = self.viewer { viewer = cached } else { viewer = try await deps.github.viewerLogin() }
+            let processor = PRProcessor(deps: deps, reactions: reactions)
+            summary.errors += await process(Array(work), processor: processor, viewer: viewer, config: config)
+            summary.claudeRuns = processor.claudeRuns
+            summary.usageLimitedUntil = try processor.usageLimitedUntil().flatMap { $0 > deps.clock() ? $0 : nil }
+            summary.loginExpired = try deps.state.isLoginExpired(now: deps.clock())
+        } catch is CancellationError {
+        } catch {
+            fail(&summary, "quick check: \(error)")
+        }
+        return summary
+    }
+
+    /// Probes the PRs a quick check may act on and keeps their prints; nil when the probe failed.
+    @discardableResult
+    private func takePrints() async -> [PRKey: String]? {
+        do {
+            let keys = try deps.state.records(in: [.new, .changesRequested, .escalated])
+                .filter { $0.state != .escalated || $0.escalation == .stuckThread }
+                .map(\.key)
+            let fresh = keys.isEmpty ? [:] : try await deps.github.probe(keys)
+            prints = fresh
+            return fresh
+        } catch is CancellationError {
+            return nil
+        } catch {
+            deps.log?.error("probe: \(error)")
+            return nil
+        }
     }
 
     // MARK: - Steps

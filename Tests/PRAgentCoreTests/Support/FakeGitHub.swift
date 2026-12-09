@@ -95,6 +95,30 @@ final class FakeGitHub: GitHubAPI, @unchecked Sendable {
     }
 
     func viewerLogin() async throws -> String { viewer }
+
+    private var _rateRemaining: Int? = 5000
+    var rateRemaining: Int? {
+        get { lock.withLock { _rateRemaining } }
+        set { lock.withLock { _rateRemaining = newValue } }
+    }
+    func rateLimitRemaining() async throws -> Int? { rateRemaining }
+
+    private var _probeCalls = 0
+    var probeCalls: Int { lock.withLock { _probeCalls } }
+    /// A fingerprint of what the real probe reads: head, state, reviews, thread comments and resolves, CI.
+    func probe(_ keys: [PRKey]) async throws -> [PRKey: String] {
+        lock.withLock {
+            _probeCalls += 1
+            var out: [PRKey: String] = [:]
+            for key in keys {
+                guard let s = _snapshots[key] else { continue }
+                let comments = s.threads.map(\.comments.count).reduce(0, +)
+                let resolved = s.threads.filter(\.isResolved).count
+                out[key] = "\(s.lifecycle)|\(s.isDraft)|\(s.headSha)|\(s.reviews.count)|\(comments)|\(resolved)|\(String(describing: s.checksState))"
+            }
+            return out
+        }
+    }
     func token() async throws -> String { "tok" }
 
     private let statusLock = NSLock()

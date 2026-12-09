@@ -1074,4 +1074,65 @@ struct TickEngineTests {
         #expect(h.slack.reactAttempts == 2)
         #expect(try h.events("reaction").map { $0.string("result") } == [#"failed: failed("ratelimited")"#, "gone"])
     }
+
+    /// Both PRs reviewed, then one quick check takes in the agent's own reviews.
+    private func settled() async throws -> EngineHarness {
+        let h = try EngineHarness.make()
+        h.post([key, key2])
+        h.open(key)
+        h.open(key2)
+        h.reviewer.reviews = [FakeReviewer.changes([f1]), FakeReviewer.changes([f1])]
+        _ = await h.tick()
+        h.advance(60)
+        _ = await h.engine.quickCheck(config: h.config)
+        h.advance(60)
+        return h
+    }
+
+    private func authorReplies(_ h: EngineHarness) throws {
+        var snap = try #require(h.github.snapshots[key])
+        snap.threads[0].comments.append(CommentInfo(id: 9_000, author: "alice", body: "Why?", createdAt: h.now))
+        h.github.snapshots[key] = snap
+        h.reviewer.followUps = [.success(FollowUpOutcome(
+            judgements: [ThreadJudgement(nodeId: snap.threads[0].nodeId, verdict: .open, reason: "r")],
+            newFindings: [], dropped: [], raw: "{}"))]
+    }
+
+    @Test func test_quickCheck_readsOnlyChangedPRs_oneProbe_noSlack() async throws {
+        let h = try await settled()
+        try authorReplies(h)
+        let slackReads = h.slack.messagesCalls.count, snapshots = h.github.snapshotCalls.count, probes = h.github.probeCalls
+        let summary = await h.engine.quickCheck(config: h.config)
+        #expect(summary.prsSeen == 1)
+        #expect(h.github.probeCalls == probes + 1)
+        #expect(h.slack.messagesCalls.count == slackReads)
+        #expect(Set(h.github.snapshotCalls.dropFirst(snapshots)) == [key])
+        #expect(h.reviewer.followUpCalls == 1)
+    }
+
+    @Test func test_quickCheck_nothingChanged_readsNoPR() async throws {
+        let h = try await settled()
+        let snapshots = h.github.snapshotCalls.count
+        #expect(await h.engine.quickCheck(config: h.config).prsSeen == 0)
+        #expect(h.github.snapshotCalls.count == snapshots)
+    }
+
+    @Test func test_quickCheck_skippedWhenRateLimitLow() async throws {
+        let h = try await settled()
+        try authorReplies(h)
+        h.github.rateRemaining = 900
+        let snapshots = h.github.snapshotCalls.count, probes = h.github.probeCalls
+        #expect(await h.engine.quickCheck(config: h.config).skipped)
+        #expect(h.github.snapshotCalls.count == snapshots)
+        #expect(h.github.probeCalls == probes)
+    }
+
+    @Test func test_quickCheck_skippedWhilePaused() async throws {
+        let h = try await settled()
+        try authorReplies(h)
+        try h.state.setCursor("paused", "1")
+        let snapshots = h.github.snapshotCalls.count
+        #expect(await h.engine.quickCheck(config: h.config).skipped)
+        #expect(h.github.snapshotCalls.count == snapshots)
+    }
 }
