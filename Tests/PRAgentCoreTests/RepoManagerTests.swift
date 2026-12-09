@@ -124,7 +124,7 @@ struct RepoManagerTests {
         try FileManager.default.createDirectory(at: f.mirror, withIntermediateDirectories: true)
         try await f.manager.fetchCommits(f.key, ["abc", "def"])
         let fetch = try #require(runner.calls.first { $0.arguments.contains("fetch") })
-        #expect(fetch.arguments.starts(with: ["-C", f.mirror.path]))
+        #expect(fetch.arguments.starts(with: ["--git-dir", f.mirror.path]))
         let tail = Array(fetch.arguments.suffix(5))
         #expect(tail == ["fetch", "--no-tags", "origin", "abc", "def"])
     }
@@ -173,7 +173,7 @@ struct RepoManagerTests {
             let calls = runner.calls.filter { $0.arguments.contains(sub) }
             #expect(!calls.isEmpty)
             for c in calls {
-                let args = c.arguments.first == "-C" ? Array(c.arguments.dropFirst(2)) : c.arguments
+                let args = c.arguments.first == "--git-dir" ? Array(c.arguments.dropFirst(2)) : c.arguments
                 #expect(Array(args.prefix(6)) == cred, "missing options on \(c.arguments)")
             }
         }

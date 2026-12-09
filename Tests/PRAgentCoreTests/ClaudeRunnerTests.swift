@@ -74,7 +74,7 @@ struct ClaudeRunnerTests {
         let call = try #require(runner.calls.first)
         #expect(call.executable == "/bin/claude")
         #expect(call.stdin == Data("hello prompt".utf8))
-        #expect(call.environment == ["HOME": "/h"])
+        #expect(call.environment == ["HOME": "/h", "MCP_CONNECTION_NONBLOCKING": "false"])
         #expect(call.arguments == claudeArguments(invocation()))
         let dir = try #require(seenDir.value)
         #expect(dir.standardizedFileURL == runs.appendingPathComponent("cwd").standardizedFileURL)
