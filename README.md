@@ -33,8 +33,12 @@ loses a review nor posts one twice.
 
 - macOS 26 and a Swift 6 toolchain (Xcode 26 or the matching command-line tools)
 - [GitHub CLI](https://cli.github.com) `gh`, logged in as the account that reviews
-- [Claude Code](https://claude.com/claude-code) `claude`, logged in, with the claude.ai **Slack** connector
-  (and **Atlassian** for Jira tickets) connected
+- [Claude Code](https://claude.com/claude-code) `claude`, logged in, with Slack through either
+  - the **Slack** plugin: `/plugin install slack@claude-plugins-official` in Claude Code, or
+  - the claude.ai **Slack** connector,
+
+  and the claude.ai **Atlassian** connector for Jira tickets. The app calls the Slack tools under either name, so
+  both work without changes. Another Slack MCP server needs its tool names under Settings → Who & where → Slack channels → Advanced.
 - `git`
 
 ## Build and run

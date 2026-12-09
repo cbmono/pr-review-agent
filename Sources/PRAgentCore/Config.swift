@@ -15,7 +15,7 @@ public struct SlackConfig: Codable, Equatable, Sendable {
     public var searchTool: String
     public var reactTool: String
 
-    public init(channels: [String] = [], searchTool: String = "mcp__claude_ai_Slack__slack_search_public_and_private", reactTool: String = "mcp__claude_ai_Slack__slack_add_reaction") {
+    public init(channels: [String] = [], searchTool: String = "mcp__plugin_slack_slack__slack_search_public_and_private", reactTool: String = "mcp__plugin_slack_slack__slack_add_reaction") {
         self.channels = channels
         self.searchTool = searchTool
         self.reactTool = reactTool

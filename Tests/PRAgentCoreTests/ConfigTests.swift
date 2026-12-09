@@ -7,7 +7,7 @@ struct ConfigTests {
         let c = AgentConfig()
         #expect(c.mode == .live && c.tickMinutes == 5 && c.allowlist.isEmpty)
         #expect(c.orgs.isEmpty && c.github.user.isEmpty && c.slack.channels.isEmpty && c.botLogins.isEmpty)
-        #expect(c.slack.searchTool == "mcp__claude_ai_Slack__slack_search_public_and_private" && c.slack.reactTool == "mcp__claude_ai_Slack__slack_add_reaction")
+        #expect(c.slack.searchTool == "mcp__plugin_slack_slack__slack_search_public_and_private" && c.slack.reactTool == "mcp__plugin_slack_slack__slack_add_reaction")
         #expect(c.limits.parallelRuns == 3 && c.limits.maxDiffLines == 3000)
         #expect(c.model == "claude-opus-5-5" && c.effort == "xhigh")
         #expect(c.enabledAreas == Set(FindingCategory.allCases))
