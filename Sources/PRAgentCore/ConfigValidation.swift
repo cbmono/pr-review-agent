@@ -6,6 +6,8 @@ public enum ConfigValidation {
         if !(1...60).contains(c.tickMinutes) { out.append("Tick minutes must be between 1 and 60.") }
         if !(1...8).contains(c.limits.parallelRuns) { out.append("Parallel runs must be between 1 and 8.") }
         if c.limits.maxDiffLines < 100 { out.append("Max diff lines must be at least 100.") }
+        if !(2...20).contains(c.limits.stuckRounds) { out.append("Stuck rounds must be between 2 and 20.") }
+        if !(5...200).contains(c.limits.maxRounds) { out.append("Max rounds must be between 5 and 200.") }
 
         if c.orgs.isEmpty { out.append("Add at least one GitHub org.") }
         for org in c.orgs where org.wholeMatch(of: #/^[A-Za-z0-9-]+$/#) == nil { out.append("Org \"\(org)\" is not a valid GitHub name.") }

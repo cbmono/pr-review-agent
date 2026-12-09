@@ -14,7 +14,7 @@ struct SettingsView: View {
     private static let efforts = ["low", "medium", "high", "xhigh", "max"]
 
     private enum Pane: CaseIterable, Identifiable {
-        case general, whoAndWhere, autoApprove, review, limits, tools
+        case general, whoAndWhere, autoApprove, review, limits, learnings, tools
         var id: Self { self }
 
         var title: String {
@@ -24,6 +24,7 @@ struct SettingsView: View {
             case .autoApprove: "Auto-approve"
             case .review: "Review"
             case .limits: "Limits"
+            case .learnings: "Learnings"
             case .tools: "Tools"
             }
         }
@@ -34,7 +35,8 @@ struct SettingsView: View {
             case .whoAndWhere: "Whose PRs to review, and where they are posted."
             case .autoApprove: "People whose PRs are approved without a review."
             case .review: "The Claude model and what it checks."
-            case .limits: "How much runs at once, and what is too big to review."
+            case .limits: "How much runs at once, what is too big to review, and when to stop."
+            case .learnings: "Facts learned from settled threads. Changes here save at once."
             case .tools: "Where gh, git and claude live, and whether they work."
             }
         }
@@ -46,6 +48,7 @@ struct SettingsView: View {
             case .autoApprove: "bolt.fill"
             case .review: "text.magnifyingglass"
             case .limits: "gauge.with.dots.needle.67percent"
+            case .learnings: "lightbulb.fill"
             case .tools: "wrench.and.screwdriver.fill"
             }
         }
@@ -57,6 +60,7 @@ struct SettingsView: View {
             case .autoApprove: .orange
             case .review: .purple
             case .limits: .green
+            case .learnings: .yellow
             case .tools: .indigo
             }
         }
@@ -85,6 +89,9 @@ struct SettingsView: View {
         }
         // A change made elsewhere (the menu's auto-approve switch, a queued apply) shows up unless the form is being edited.
         .onChange(of: model.config) { if draft == loaded { reload() } }
+        .onChange(of: model.showLearnings, initial: true) {
+            if model.showLearnings { pane = .learnings; model.showLearnings = false }
+        }
     }
 
     private var sidebar: some View {
@@ -142,6 +149,7 @@ struct SettingsView: View {
         case .autoApprove: autoApprove
         case .review: review
         case .limits: limits
+        case .learnings: LearningsView(store: model.learnings)
         case .tools: tools
         }
     }
@@ -255,6 +263,18 @@ struct SettingsView: View {
             }
         }
         Section {
+            TextField("Model", text: $draft.learnModel)
+            Picker("Effort", selection: $draft.learnEffort) {
+                ForEach(Self.efforts.contains(draft.learnEffort) ? Self.efforts : Self.efforts + [draft.learnEffort], id: \.self) {
+                    Text($0).tag($0)
+                }
+            }
+        } header: {
+            Text("Learning")
+        } footer: {
+            help("A small run that turns a settled thread into a learning. No tools, no repo access.")
+        }
+        Section {
             ForEach(FindingCategory.allCases, id: \.self) { area in
                 LabeledContent(area.title) {
                     Picker(area.title, selection: Binding(
@@ -282,6 +302,14 @@ struct SettingsView: View {
             TextField("Max diff lines", value: $draft.maxDiffLines, format: .number)
         } footer: {
             help("A PR with a bigger diff goes to Review by hand instead of Claude.")
+        }
+        Section {
+            Stepper("Stuck after \(draft.stuckRounds) rounds", value: $draft.stuckRounds, in: 2...20)
+            Stepper("Stop after \(draft.maxRounds) rounds", value: $draft.maxRounds, in: 5...200, step: 5)
+        } header: {
+            Text("Rounds")
+        } footer: {
+            help("A thread still open after that many rounds goes to Needs you. A PR that reaches the round cap stops being re-reviewed until you retry it.")
         }
     }
 

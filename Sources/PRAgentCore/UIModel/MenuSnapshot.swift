@@ -43,6 +43,8 @@ public struct MenuSnapshot: Equatable, Sendable {
     public var attention = 0
     public var usageLimited = false
     public var jiraDown: JiraOutage?
+    /// Learnings added or changed since local midnight.
+    public var learnedToday = 0
 }
 
 /// Jira unreachable since `since`; `missed` reviews ran without their ticket.

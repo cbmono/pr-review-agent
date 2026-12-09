@@ -108,6 +108,25 @@ struct SettingsDraftTests {
         #expect(d.errors.count == 3)
     }
 
+    @Test func test_draft_roundTripsNewLimitsAndLearnModel() {
+        var d = SettingsDraft(config: AgentConfig.sample)
+        d.stuckRounds = 4
+        d.maxRounds = 40
+        d.learnModel = " claude-sonnet-5-5 "
+        d.learnEffort = "medium"
+        let c = d.config(base: AgentConfig.sample)
+        #expect(c.limits.stuckRounds == 4)
+        #expect(c.limits.maxRounds == 40)
+        #expect(c.learnModel == "claude-sonnet-5-5")
+        #expect(c.learnEffort == "medium")
+        #expect(SettingsDraft(config: c).stuckRounds == 4)
+        #expect(SettingsDraft.needsEngineRebuild(old: AgentConfig.sample, new: c))
+
+        d.stuckRounds = 1
+        d.maxRounds = 201
+        #expect(d.errors == ["Stuck rounds must be between 2 and 20.", "Max rounds must be between 5 and 200."])
+    }
+
     @Test func test_needsEngineRebuild_falseForTickTimeFields() {
         let old = AgentConfig.sample
         var new = old

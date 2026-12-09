@@ -18,6 +18,10 @@ public struct SettingsDraft: Equatable, Sendable {
     public var reviewAreas: [FindingCategory: ReviewLevel]
     public var parallelRuns: Int
     public var maxDiffLines: Int
+    public var stuckRounds: Int
+    public var maxRounds: Int
+    public var learnModel: String
+    public var learnEffort: String
     public var ghPath: String
     public var gitPath: String
     public var claudePath: String
@@ -41,6 +45,10 @@ public struct SettingsDraft: Equatable, Sendable {
         reviewAreas = c.reviewAreas
         parallelRuns = c.limits.parallelRuns
         maxDiffLines = c.limits.maxDiffLines
+        stuckRounds = c.limits.stuckRounds
+        maxRounds = c.limits.maxRounds
+        learnModel = c.learnModel
+        learnEffort = c.learnEffort
         ghPath = c.tools.gh
         gitPath = c.tools.git
         claudePath = c.tools.claude
@@ -67,6 +75,10 @@ public struct SettingsDraft: Equatable, Sendable {
         c.reviewAreas = reviewAreas
         c.limits.parallelRuns = parallelRuns
         c.limits.maxDiffLines = maxDiffLines
+        c.limits.stuckRounds = stuckRounds
+        c.limits.maxRounds = maxRounds
+        c.learnModel = learnModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        c.learnEffort = learnEffort.trimmingCharacters(in: .whitespacesAndNewlines)
         c.tools = ToolPaths(
             gh: ghPath.trimmingCharacters(in: .whitespacesAndNewlines),
             git: gitPath.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -91,9 +103,10 @@ public struct SettingsDraft: Equatable, Sendable {
         return ConfigValidation.errors(c)
     }
 
-    /// Model, effort, user, tool paths and the Slack tools are read once when the engine is built.
+    /// Models, efforts, user, tool paths and the Slack tools are read once when the engine is built.
     public static func needsEngineRebuild(old: AgentConfig, new: AgentConfig) -> Bool {
         old.model != new.model || old.effort != new.effort || old.github.user != new.github.user
+            || old.learnModel != new.learnModel || old.learnEffort != new.learnEffort
             || old.tools != new.tools || old.slack.searchTool != new.slack.searchTool
             || old.slack.reactTool != new.slack.reactTool
     }

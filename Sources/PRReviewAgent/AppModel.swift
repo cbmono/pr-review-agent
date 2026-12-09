@@ -23,6 +23,8 @@ final class AppModel {
     private(set) var paused = false
     /// A settings change is waiting for the current run to end.
     private(set) var applyPending = false
+    /// Set by the menu's Learned line; Settings shows the Learnings pane and clears it.
+    var showLearnings = false
     /// Claude reviews and follow-ups running now.
     private(set) var activity = ReviewActivity()
     /// Advances every 0.4 s while a review runs; the menu bar icon animates on it.
@@ -451,6 +453,7 @@ final class AppModel {
                 records: records, openThreads: openThreads, reviewing: activity.active, lastTick: try history.lastTick(), paused: paused,
                 usageLimitedUntil: usageLimitedUntil, mode: config.mode, autoApproveOn: config.autoApprove.enabled,
                 slackConnected: slackConnected, now: Date(), queued: activity.queued, ci: ci, jiraDown: try JiraOutage.current(state))
+            snapshot.learnedToday = (try? learnings?.changedCount(since: Calendar.current.startOfDay(for: Date()))) ?? 0
         } catch {
             log.error("menu: \(error)")
         }

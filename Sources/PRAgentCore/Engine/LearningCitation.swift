@@ -16,7 +16,7 @@ public enum LearningCitation {
     }
 
     /// "monorepo#4926 thread", "monorepo#4447 files", or "monorepo#4500" for a merged PR.
-    static func label(_ s: LearningSource) -> String {
+    public static func label(_ s: LearningSource) -> String {
         let pr = s.prKey.split(separator: "/").last.map(String.init) ?? s.prKey
         switch s.kind {
         case .refuted: return "\(pr) files"

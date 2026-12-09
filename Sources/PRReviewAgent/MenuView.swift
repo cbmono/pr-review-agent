@@ -189,6 +189,11 @@ struct MenuView: View {
                        + "Reconnect Atlassian in claude.ai connectors.",
                    color: .orange)
         }
+        if model.snapshot.learnedToday > 0 {
+            let n = model.snapshot.learnedToday
+            Notice(symbol: "lightbulb.fill", text: "Learned \(n) thing\(n == 1 ? "" : "s") today", color: .purple,
+                   action: ("Show", { model.showLearnings = true; show { openSettings() } }))
+        }
         if model.snapshot.icon == .usageLimited {
             Notice(symbol: model.loginExpired ? "person.crop.circle.badge.exclamationmark" : "hourglass",
                    text: model.loginExpired
