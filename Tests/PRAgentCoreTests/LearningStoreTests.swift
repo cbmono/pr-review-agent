@@ -71,4 +71,23 @@ struct LearningStoreTests {
         #expect(all.first { $0.id == retired }?.retiredBy == "acme/monorepo#7")
         #expect(try s.pendingUpdates(prKey: key).isEmpty && s.pendingUpdates(prKey: other).isEmpty)
     }
+
+    @Test func test_pendingUpdates_onePerLearningAndPR_onlyForThePRsRepo() throws {
+        let s = try store()
+        let id = try s.add(scope: "acme/monorepo", text: "v0", area: .bug, source: source())
+        let global = try s.add(scope: "acme/monorepo", text: "global fact", area: nil, source: source())
+        try s.makeGlobal(global)
+        try s.addPendingUpdate(learningId: id, prKey: key, action: .update, text: "v1", reason: "r")
+        try s.addPendingUpdate(learningId: id, prKey: key, action: .update, text: "v2", reason: "r")
+        try s.addPendingUpdate(learningId: global, prKey: key, action: .retire, text: "", reason: "r")
+        #expect(try s.pendingUpdates(prKey: key).filter { $0.learningId == id }.map(\.text) == ["v2"])
+
+        try s.applyPendingUpdates(prKey: key, merged: true)
+
+        let all = try s.all()
+        let l = try #require(all.first { $0.id == id })
+        #expect(l.text == "v2")
+        #expect(l.sources.filter { $0.kind == .prUpdate }.count == 1)
+        #expect(all.first { $0.id == global }?.enabled == true)
+    }
 }

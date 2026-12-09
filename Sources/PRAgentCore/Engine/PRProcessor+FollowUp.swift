@@ -88,12 +88,13 @@ extension PRProcessor {
         do {
             record.failures = 0
             record.lastError = nil
-            for answer in outcome.answers {
-                await postAnswer(key, threadNodeId: answer.nodeId, body: answer.reply, mode: config.mode)
-            }
+            // Re-read before posting anything: a failed read retries the round, and must not repeat the answers.
             let held = try await repliedDuringRun(key, open, seen: newestCommentId(snapshot), config: config)
             if !held.isEmpty {
                 deps.log?.info("\(key.id) resolve held: reply during the run in \(held.sorted().joined(separator: ", "))")
+            }
+            for answer in outcome.answers {
+                await postAnswer(key, threadNodeId: answer.nodeId, body: answer.reply, mode: config.mode)
             }
             if let (reason, thread) = try await applyJudgements(
                 key, open, outcome, closed: closed, replies: replies, held: held, mode: config.mode) {

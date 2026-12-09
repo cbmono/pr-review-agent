@@ -126,4 +126,17 @@ struct TicketTests {
             _ = try await ClaudeJira(claude: claude, model: "m", effort: "e").issue("DPT-42", asOf: nov20)
         }
     }
+
+    @Test func test_jiraOutage_clearsWhenJiraAnswersNotFound() async throws {
+        let h = try EngineHarness.make()
+        try h.state.setCursor("jira_down_since", "1795168800")
+        try h.state.setCursor("jira_missed", "4")
+        h.post()
+        ticketPR(h, key)
+        h.jira.issues["DPT-42"] = .failure(JiraReadError(kind: .notFound, message: "Issue does not exist"))
+        h.reviewer.reviews = [FakeReviewer.approve]
+        _ = await h.tick()
+        #expect(try h.state.cursor("jira_down_since") == nil)
+        #expect(try h.state.cursor("jira_missed") == nil)
+    }
 }

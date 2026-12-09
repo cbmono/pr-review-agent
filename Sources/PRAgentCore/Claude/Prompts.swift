@@ -182,7 +182,7 @@ public enum Prompts {
 
     /// Breaks any literal closing fence tag in untrusted text so it cannot end its fence early.
     static func fence(_ text: String) -> String {
-        text.replacing(#/(?i)<\s*(/?)\s*(pr_title|pr_body|ticket|diff|reply|thread|raised|asked|finding|learnings)/#) { "<\u{200B}\($0.1)\($0.2)" }
+        text.replacing(#/(?i)<\s*(/?)\s*(pr_title|pr_body|ticket|diff|reply|thread|raised|asked|finding|learnings|evidence)/#) { "<\u{200B}\($0.1)\($0.2)" }
     }
 
     private static func attr(_ text: String) -> String {

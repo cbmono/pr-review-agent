@@ -697,11 +697,7 @@ struct PRProcessor: Sendable {
             let text = try await jira.issue(ticketKey)
             try? deps.state.setCursor(cursor, "\(ticketKey)|\(text)")
             try? deps.state.setCursor(Cursor.ticketTries(key), nil)
-            if down {
-                try? deps.state.setCursor(Cursor.jiraDownSince, nil)
-                try? deps.state.setCursor(Cursor.jiraMissed, nil)
-                deps.log?.info("Jira connected again")
-            }
+            if down { jiraAnswered() }
             return text
         } catch {
             deps.log?.error("\(key.id) ticket \(ticketKey) not read, reviewing without it: \(error)")
@@ -709,7 +705,9 @@ struct PRProcessor: Sendable {
             case .noTool?:
                 await jiraDown(wasDown: down)
             case .notFound?, .noAccess?:
+                // Jira answered: the connector works, only this ticket is unreadable.
                 try? deps.state.setCursor(cursor, "\(ticketKey)|")
+                if down { jiraAnswered() }
             case .other?, nil:
                 switch error as? ClaudeError {
                 case .usageLimit?, .loginExpired?, .offline?: break
@@ -722,6 +720,13 @@ struct PRProcessor: Sendable {
             }
             return nil
         }
+    }
+
+    /// Ends a Jira outage.
+    private func jiraAnswered() {
+        try? deps.state.setCursor(Cursor.jiraDownSince, nil)
+        try? deps.state.setCursor(Cursor.jiraMissed, nil)
+        deps.log?.info("Jira connected again")
     }
 
     /// Escalates instead of starting a review round with new commits once `maxRounds` have run.

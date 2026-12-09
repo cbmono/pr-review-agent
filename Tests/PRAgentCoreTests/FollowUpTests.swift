@@ -891,4 +891,24 @@ struct FollowUpTests {
         #expect(r.escalation == .replyNotConvincing)
         #expect(r.escalatedThreadId == "T1002")
     }
+
+    @Test func test_failedReRead_postsAnswersOnce() async throws {
+        let h = try EngineHarness.make()
+        h.post()
+        h.open()
+        h.reviewer.reviews = [FakeReviewer.changes([Finding(path: "src/a.ts", line: 2, category: .style, comment: "Tag it.")])]
+        _ = await h.tick()
+        let node = try #require(try h.state.threads(for: key).first?.nodeId)
+        _ = try reply(h, on: node, id: 3000, "Does a single tag work for you?")
+        let answer = FollowUpOutcome(
+            judgements: [], newFindings: [], dropped: [], raw: "{}", answers: [ThreadAnswer(nodeId: node, reply: "Yes, keep it.")])
+        h.reviewer.followUps = [.success(answer), .success(answer)]
+        // The tick's read succeeds; the re-read after the run fails.
+        h.github.failSnapshotRead(key, number: 2)
+        h.advance(30)
+        _ = await h.tick()
+        h.advance(600)
+        _ = await h.tick()
+        #expect(h.github.replies.map(\.1) == ["Yes, keep it."])
+    }
 }

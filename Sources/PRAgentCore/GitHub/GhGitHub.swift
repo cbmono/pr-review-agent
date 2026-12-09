@@ -52,7 +52,8 @@ public final class GhGitHub: GitHubAPI, @unchecked Sendable {
             var args = ["api", "graphql", "-f", "query=\(q.query)"]
             for (name, value) in q.strings.sorted(by: { $0.key < $1.key }) { args += ["-f", "\(name)=\(value)"] }
             for (name, value) in q.ints.sorted(by: { $0.key < $1.key }) { args += ["-F", "\(name)=\(value)"] }
-            let result = try await gh(args)
+            // A PR GitHub cannot return (repo gone, access lost) fails the call but keeps the others' data.
+            let result = try await gh(args, partialData: true)
             do { out.merge(try PRProbe.parse(result.stdout, chunk)) { a, _ in a } }
             catch { throw GitHubError.decode("\(error)") }
         }
@@ -157,11 +158,12 @@ public final class GhGitHub: GitHubAPI, @unchecked Sendable {
 
     // MARK: -
 
-    private func gh(_ arguments: [String], stdin: Data? = nil) async throws -> CommandResult {
+    /// `partialData`: a GraphQL call that failed for some fields still returns when the body has `data`.
+    private func gh(_ arguments: [String], stdin: Data? = nil, partialData: Bool = false) async throws -> CommandResult {
         var env = baseEnv
         env["GH_TOKEN"] = try await token()
         let result = try await runner.run(ghPath, arguments, cwd: nil, environment: env, stdin: stdin, timeout: Self.apiTimeout)
-        guard result.exitCode == 0 else {
+        guard result.exitCode == 0 || (partialData && Self.hasData(result.stdout)) else {
             let lower = result.stderr.lowercased()
             if ["401", "403", "authentication"].contains(where: lower.contains) {
                 lock.withLock { cached = nil }
@@ -170,6 +172,10 @@ public final class GhGitHub: GitHubAPI, @unchecked Sendable {
             throw GitHubError.command(result.stderr)
         }
         return result
+    }
+
+    private static func hasData(_ body: Data) -> Bool {
+        ((try? JSONSerialization.jsonObject(with: body)) as? [String: Any])?["data"] is [String: Any]
     }
 
     private struct ListedComment: Decodable {

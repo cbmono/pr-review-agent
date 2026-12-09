@@ -172,11 +172,15 @@ public final class LearningStore: Sendable {
             [.int(since), .int(since)]).first?.int("n") ?? 0)
     }
 
+    /// One per learning and PR: a later round's update replaces the earlier one.
     public func addPendingUpdate(learningId: Int64, prKey: PRKey, action: LearningUpdateAction, text: String, reason: String) throws {
-        try db.execute(
-            "INSERT INTO learning_updates(learning_id, pr_key, action, text, reason, created_at) VALUES(?, ?, ?, ?, ?, ?)",
-            [.int(learningId), .text(prKey.id), .text(action.rawValue), .text(Self.clean(text)), .text(reason),
-             .int(Int64(clock().timeIntervalSince1970))])
+        try db.transaction {
+            try db.execute("DELETE FROM learning_updates WHERE learning_id = ? AND pr_key = ?", [.int(learningId), .text(prKey.id)])
+            try db.execute(
+                "INSERT INTO learning_updates(learning_id, pr_key, action, text, reason, created_at) VALUES(?, ?, ?, ?, ?, ?)",
+                [.int(learningId), .text(prKey.id), .text(action.rawValue), .text(Self.clean(text)), .text(reason),
+                 .int(Int64(clock().timeIntervalSince1970))])
+        }
     }
 
     public func pendingUpdates(prKey: PRKey) throws -> [PendingLearningUpdate] {
@@ -186,13 +190,15 @@ public final class LearningStore: Sendable {
         }
     }
 
-    /// A merged PR's updates take effect, skipping learnings the user edited or removed; a closed PR's are dropped.
+    /// A merged PR's updates take effect on its own repo's learnings, skipping ones the user edited or removed;
+    /// global learnings are never changed this way. A closed PR's updates are dropped.
     public func applyPendingUpdates(prKey: PRKey, merged: Bool) throws {
         let pending = merged ? try pendingUpdates(prKey: prKey) : []
-        let protected = Set(try all().filter { $0.userEdited || $0.deleted }.map(\.id))
+        let repo = "\(prKey.owner)/\(prKey.repo)"
+        let changeable = Set(try all().filter { $0.scope == repo && !$0.userEdited && !$0.deleted }.map(\.id))
         let source = LearningSource(
             kind: .prUpdate, url: prKey.url, prKey: "\(prKey.owner)/\(prKey.repo)#\(prKey.number)", at: clock())
-        for update in pending where !protected.contains(update.learningId) {
+        for update in pending where changeable.contains(update.learningId) {
             switch update.action {
             case .update where !update.text.isEmpty: try self.update(update.learningId, text: update.text, source: source)
             case .update: break

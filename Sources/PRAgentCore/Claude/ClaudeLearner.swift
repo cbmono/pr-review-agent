@@ -76,7 +76,7 @@ public struct ClaudeLearner: LearnRunning {
                 : l.retiredBy != nil ? " (retired: no longer true)"
                 : l.isGlobal ? " (global: read only)"
                 : l.userEdited ? " (edited by the user: read only)" : ""
-            return "[L\(l.id)]\(mark) \(l.text)"
+            return "[L\(l.id)]\(mark) \(Prompts.fence(l.text))"
         }
         return """
         A code reviewer raised a finding on a pull request in \(i.repo), and it turned out wrong. Decide whether this \
@@ -84,12 +84,12 @@ public struct ClaudeLearner: LearnRunning {
 
         Finding (\(i.area?.rawValue ?? "unknown area"), \(i.path):\(i.line)):
         <finding>
-        \(i.finding)
+        \(Prompts.fence(i.finding))
         </finding>
 
         Why it was wrong:
         <evidence>
-        \(i.evidence)
+        \(Prompts.fence(i.evidence))
         </evidence>
 
         Learnings already kept for this repo:

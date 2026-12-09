@@ -226,6 +226,19 @@ struct GhGitHubTests {
         let gh = GhGitHub(runner: runner, ghPath: "/gh", user: "u", baseEnv: [:])
         await #expect(throws: GitHubError.auth("no account found")) { _ = try await gh.token() }
     }
+
+    @Test func test_probe_keepsThePRsGitHubReturned_whenOneCannotBeRead() async throws {
+        let body = #"{"data":{"p0":{"pullRequest":{"state":"OPEN","isDraft":false,"updatedAt":"t","headRefOid":"abc","reviews":{"totalCount":0,"nodes":[]},"comments":{"totalCount":0,"nodes":[]},"reviewThreads":{"totalCount":0,"nodes":[]},"commits":{"nodes":[]}}},"p1":null},"errors":[{"type":"NOT_FOUND","path":["p1"],"message":"Could not resolve to a Repository"}]}"#
+        let (gh, _) = make { _ in CommandResult(exitCode: 1, stdout: Data(body.utf8), stderr: "gh: Could not resolve to a Repository") }
+        let gone = PRKey(owner: "o", repo: "gone", number: 1)
+        let prints = try await gh.probe([key, gone])
+        #expect(Set(prints.keys) == [key])
+    }
+
+    @Test func test_probe_stillThrows_whenGitHubReturnsNoData() async throws {
+        let (gh, _) = make { _ in CommandResult(exitCode: 1, stdout: Data(#"{"errors":[{"message":"rate limited"}]}"#.utf8), stderr: "gh: rate limited") }
+        await #expect(throws: GitHubError.self) { _ = try await gh.probe([key]) }
+    }
 }
 
 private final class Locked<T>: @unchecked Sendable {

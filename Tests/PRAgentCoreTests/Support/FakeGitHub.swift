@@ -10,6 +10,8 @@ final class FakeGitHub: GitHubAPI, @unchecked Sendable {
     private var _snapshotCalls: [PRKey] = []
     private var _snapshotErrors: [PRKey: GitHubError] = [:]
     private var _failNext: [PRKey: Int] = [:]
+    /// Fails the snapshot read of `key` whose call count reaches this number.
+    private var _failAt: [PRKey: Int] = [:]
     private var _resolveError: GitHubError?
     private var _submitError: GitHubError?
     private var _submitErrorAfterPosting: GitHubError?
@@ -90,6 +92,11 @@ final class FakeGitHub: GitHubAPI, @unchecked Sendable {
     }
 
     /// The next `count` `snapshot(key)` calls throw.
+    /// Fails the `number`th snapshot read of `key` from now (1 = the next one).
+    func failSnapshotRead(_ key: PRKey, number: Int) {
+        lock.withLock { _failAt[key] = _snapshotCalls.filter { $0 == key }.count + number }
+    }
+
     func failNextSnapshots(_ key: PRKey, count: Int = 1) {
         lock.withLock { _failNext[key, default: 0] += count }
     }
@@ -136,6 +143,10 @@ final class FakeGitHub: GitHubAPI, @unchecked Sendable {
         try lock.withLock {
             _snapshotCalls.append(key)
             if let error = _snapshotErrors[key] { throw error }
+            if _failAt[key] == _snapshotCalls.filter({ $0 == key }).count {
+                _failAt[key] = nil
+                throw GitHubError.command("snapshot read failed")
+            }
             if let n = _failNext[key], n > 0 {
                 _failNext[key] = n - 1
                 throw GitHubError.command("snapshot read failed")

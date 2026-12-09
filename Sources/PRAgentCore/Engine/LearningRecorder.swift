@@ -32,19 +32,21 @@ struct LearningRecorder: Sendable {
     }
 
     /// Applies a decision. The run may change only enabled, repo-scope learnings the user has not edited or removed:
-    /// a merge or update aimed at any other learning becomes a new one, a retire is ignored. New ones are repo scope.
+    /// a merge or update aimed at a learning the user removed (deleted or disabled) is dropped, so it never comes
+    /// back; one aimed at any other learning becomes a new one; a retire is ignored. New ones are repo scope.
     static func apply(_ d: LearnDecision, _ input: LearnInput, store: LearningStore, now: Date) throws {
         let text = d.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let source = LearningSource(kind: input.sourceKind, url: input.sourceURL, prKey: input.prKey.id, at: now, detail: input.detail)
         let target = d.id.flatMap { id in input.existing.first { $0.id == id } }
         let changeable = target.map { $0.enabled && !$0.deleted && !$0.userEdited && $0.scope == input.repo } ?? false
+        let removed = target.map { $0.deleted || (!$0.enabled && $0.retiredBy == nil) } ?? false
         switch d.action {
         case .skip:
             return
         case .retire:
             if changeable, let id = d.id { try store.retire(id, source: source) }
         case .add, .merge, .update:
-            guard !text.isEmpty else { return }
+            guard !text.isEmpty, !(removed && d.action != .add) else { return }
             if d.action == .merge, changeable, let id = d.id {
                 try store.merge(id, text: text, source: source)
             } else if d.action == .update, changeable, let id = d.id {
