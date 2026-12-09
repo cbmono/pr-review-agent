@@ -151,12 +151,15 @@ public struct Finding: Equatable, Codable, Sendable {
     public var line: Int
     public var category: FindingCategory
     public var comment: String
+    /// The learning the finding rests on, when the change goes against it; the program cites its sources.
+    public var learningId: Int64?
 
-    public init(path: String, line: Int, category: FindingCategory, comment: String) {
+    public init(path: String, line: Int, category: FindingCategory, comment: String, learningId: Int64? = nil) {
         self.path = path
         self.line = line
         self.category = category
         self.comment = comment
+        self.learningId = learningId
     }
 }
 

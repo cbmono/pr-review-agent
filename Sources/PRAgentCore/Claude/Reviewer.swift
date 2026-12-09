@@ -15,6 +15,8 @@ public struct ReviewInput: Sendable {
     public var blockingAreas: Set<FindingCategory>
     /// The linked Jira ticket's text, for the Intent area.
     public var ticket: String?
+    /// Facts from past reviews of this repo (and global ones).
+    public var learnings: [Learning] = []
 
     public init(
         key: PRKey, title: String, body: String, diff: [FileDiff], worktree: URL, categories: Set<FindingCategory>,
@@ -31,6 +33,8 @@ public struct ReviewOutcome: Equatable, Sendable {
     public var findings: [Finding]
     public var dropped: [Finding]
     public var raw: String
+    /// Learnings the PR makes out of date, applied when it merges.
+    public var learningUpdates: [LearningUpdate] = []
 }
 
 public struct OpenThread: Equatable, Sendable {
@@ -77,6 +81,8 @@ public struct FollowUpInput: Sendable {
     public var askedThreads: [OpenThread] = []
     /// The linked Jira ticket's text, for the Intent area.
     public var ticket: String?
+    /// Facts from past reviews of this repo (and global ones).
+    public var learnings: [Learning] = []
 
     public init(
         key: PRKey, title: String, body: String, diff: [FileDiff], worktree: URL, openThreads: [OpenThread],
@@ -114,6 +120,8 @@ public struct FollowUpOutcome: Equatable, Sendable {
     public var dropped: [Finding]
     public var raw: String
     public var answers: [ThreadAnswer] = []
+    /// Learnings the PR makes out of date, applied when it merges.
+    public var learningUpdates: [LearningUpdate] = []
 }
 
 /// Blocking findings to double-check before they are posted.
@@ -125,6 +133,8 @@ public struct VerifyInput: Sendable {
     public var diff: [FileDiff]
     public var worktree: URL
     public var findings: [Finding]
+    /// Facts from past reviews of this repo (and global ones).
+    public var learnings: [Learning] = []
 
     public init(key: PRKey, title: String, body: String, ticket: String?, diff: [FileDiff], worktree: URL, findings: [Finding]) {
         self.key = key; self.title = title; self.body = body; self.ticket = ticket; self.diff = diff; self.worktree = worktree
@@ -179,10 +189,12 @@ public struct ClaudeReviewer: Reviewing {
         self.claude = claude; self.model = model; self.effort = effort; self.timeout = timeout; self.orgSearch = orgSearch
     }
 
-    private struct ReviewPayload: Decodable { var verdict: String; var findings: [Finding] }
+    private struct ReviewPayload: Decodable { var verdict: String; var findings: [Finding]; var learningUpdates: [LearningUpdate]? }
     private struct ThreadPayload: Decodable { var nodeId: String; var verdict: String; var reason: String; var reply: String? }
     private struct AnswerPayload: Decodable { var nodeId: String; var reply: String }
-    private struct FollowUpPayload: Decodable { var threads: [ThreadPayload]; var findings: [Finding]; var answers: [AnswerPayload]? }
+    private struct FollowUpPayload: Decodable {
+        var threads: [ThreadPayload]; var findings: [Finding]; var answers: [AnswerPayload]?; var learningUpdates: [LearningUpdate]?
+    }
     private struct CheckPayload: Decodable { var index: Int; var verdict: String; var reason: String }
     private struct VerifyPayload: Decodable { var findings: [CheckPayload] }
 
@@ -202,7 +214,8 @@ public struct ClaudeReviewer: Reviewing {
         let (kept, dropped) = filter(
             payload.findings, diff: i.diff, worktree: i.worktree, categories: i.categories, blocking: i.blockingAreas,
             raised: i.settledThreads.filter { !$0.isSuggestion }.map { ($0.path, $0.line) })
-        let outcome = ReviewOutcome(verdict: kept.isEmpty ? .approve : .changes, findings: kept, dropped: dropped, raw: raw(result))
+        var outcome = ReviewOutcome(verdict: kept.isEmpty ? .approve : .changes, findings: kept, dropped: dropped, raw: raw(result))
+        outcome.learningUpdates = Self.known(payload.learningUpdates, i.learnings)
         return (outcome, result)
     }
 
@@ -229,7 +242,15 @@ public struct ClaudeReviewer: Reviewing {
             guard asked.contains(a.nodeId), let reply = Self.cleaned(a.reply), answered.insert(a.nodeId).inserted else { return nil }
             return ThreadAnswer(nodeId: a.nodeId, reply: reply)
         }
-        return (FollowUpOutcome(judgements: judgements, newFindings: kept, dropped: dropped, raw: raw(result), answers: answers), result)
+        var outcome = FollowUpOutcome(judgements: judgements, newFindings: kept, dropped: dropped, raw: raw(result), answers: answers)
+        outcome.learningUpdates = Self.known(payload.learningUpdates, i.learnings)
+        return (outcome, result)
+    }
+
+    /// Updates for learnings the run was shown; any other id is dropped.
+    private static func known(_ updates: [LearningUpdate]?, _ learnings: [Learning]) -> [LearningUpdate] {
+        let ids = Set(learnings.map(\.id))
+        return (updates ?? []).filter { ids.contains($0.id) }
     }
 
     private func invocation(prompt: String, schema: String, worktree: URL) -> ClaudeInvocation {
@@ -313,6 +334,6 @@ public struct ClaudeReviewer: Reviewing {
               abs(line - finding.line) <= Self.maxSnapDistance
         else { return nil }
         // Anchor = resolved path + the line the model claimed, so two issues that snap to one line stay distinct.
-        return (Finding(path: path, line: line, category: finding.category, comment: comment), "\(path)\n\(finding.line)")
+        return (Finding(path: path, line: line, category: finding.category, comment: comment, learningId: finding.learningId), "\(path)\n\(finding.line)")
     }
 }

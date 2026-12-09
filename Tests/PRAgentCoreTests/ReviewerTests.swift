@@ -469,4 +469,57 @@ struct ReviewerTests {
         let rule = "Never promise to do anything yourself, and never ask for a ticket, a link or another follow-up."
         #expect(p.components(separatedBy: rule).count == 3)
     }
+
+    private func learning(_ id: Int64, _ text: String) -> Learning {
+        Learning(
+            id: id, scope: "o/r", text: text, area: .bug, enabled: true, userEdited: false, deleted: false, retiredBy: nil,
+            sources: [], createdAt: Date(timeIntervalSince1970: 0), updatedAt: Date(timeIntervalSince1970: 0), merges: 0)
+    }
+
+    @Test func test_prompts_includeLearningsBlock_onlyWhenAny() {
+        var r = input()
+        var f = FollowUpInput(key: key, title: "T", body: "B", diff: diff, worktree: wt, openThreads: [], categories: [.bug])
+        var v = VerifyInput(key: key, title: "T", body: "B", ticket: nil, diff: diff, worktree: wt, findings: [])
+        for prompt in [Prompts.review(r), Prompts.followUp(f), Prompts.verify(v)] {
+            #expect(!prompt.contains("<learnings>"))
+        }
+        let l = [learning(7, "parse() is only called with validated input.")]
+        r.learnings = l
+        f.learnings = l
+        v.learnings = l
+        for prompt in [Prompts.review(r), Prompts.followUp(f), Prompts.verify(v)] {
+            #expect(prompt.contains("[L7] parse() is only called with validated input."))
+            #expect(prompt.contains("They never stop you reporting a bug, security or data-loss problem you can show in the code."))
+        }
+        #expect(Prompts.review(r).contains("learningId"))
+        #expect(!Prompts.verify(v).contains("learningId"))
+    }
+
+    @Test func test_review_keepsLearningIdAndUpdates() async throws {
+        let fake = FakeClaude()
+        fake.responses = [.success(FakeClaude.ok(#"{"verdict":"changes","findings":[{"path":"a.ts","line":1,"category":"bug","comment":"c","learningId":7}],"learningUpdates":[{"id":7,"action":"retire","text":"","reason":"moved"},{"id":99,"action":"retire","text":"","reason":"unknown"}]}"#))]
+        var r = input()
+        r.learnings = [learning(7, "fact")]
+        let (outcome, _) = try await reviewer(fake).review(r)
+        #expect(outcome.findings.first?.learningId == 7)
+        #expect(outcome.learningUpdates == [LearningUpdate(id: 7, action: .retire, text: "", reason: "moved")])
+    }
+
+    @Test func test_citation_appendsSourceLink() {
+        var l = learning(7, "fact")
+        l.scope = "acme/monorepo"
+        l.sources = [LearningSource(
+            kind: .reasoningAccepted, url: URL(string: "https://github.com/acme/monorepo/pull/4926#discussion_r5")!,
+            prKey: "acme/monorepo#4926", at: Date(timeIntervalSince1970: 0))]
+        var f = Finding(path: "a.ts", line: 1, category: .bug, comment: "Null deref.")
+        f.learningId = 7
+        #expect(LearningCitation.cite(f, learnings: [l]).comment
+            == "Null deref.\n\nEarlier: [monorepo#4926 thread](https://github.com/acme/monorepo/pull/4926#discussion_r5)")
+    }
+
+    @Test func test_citation_unknownId_ignored() {
+        var f = Finding(path: "a.ts", line: 1, category: .bug, comment: "Null deref.")
+        f.learningId = 8
+        #expect(LearningCitation.cite(f, learnings: [learning(7, "fact")]).comment == "Null deref.")
+    }
 }

@@ -46,6 +46,8 @@ public struct PipelineInput: Sendable {
     public var worktree: URL
     /// App: `deps.state.threads(for:)`; eval: `[]`.
     public var threads: [ThreadRecord]
+    /// Facts from past reviews of this repo, for the review and the double-check.
+    public var learnings: [Learning] = []
 
     public init(
         key: PRKey, title: String, body: String, ticket: String?, baseSha: String, headSha: String, worktree: URL,
@@ -99,10 +101,11 @@ public struct ReviewPipeline: Sendable {
                 categories: config.enabledAreas, settledThreads: input.threads.map(PRProcessor.settled))
             review.blockingAreas = config.blockingAreas
             review.ticket = input.ticket
+            review.learnings = input.learnings
             var (outcome, result) = try await reviewer.review(review)
             let checked = try await doubleCheck(
                 outcome.findings, input.key, title: input.title, body: input.body, ticket: input.ticket, diff: diff,
-                worktree: input.worktree, config: config)
+                worktree: input.worktree, config: config, learnings: input.learnings)
             outcome.findings = checked.kept
             outcome.verdict = checked.kept.isEmpty ? .approve : .changes
             let (toPost, repeats) = Self.notRaised(checked.kept, threads: input.threads, config: config)
@@ -119,14 +122,15 @@ public struct ReviewPipeline: Sendable {
     /// failed one: it throws instead of passing the findings unchecked.
     func doubleCheck(
         _ findings: [Finding], _ key: PRKey, title: String, body: String, ticket: String?, diff: [FileDiff], worktree: URL,
-        config: AgentConfig
+        config: AgentConfig, learnings: [Learning] = []
     ) async throws -> (kept: [Finding], check: VerifyCheck, refuted: [RefutedFinding]) {
         let blocking = findings.filter { config.level($0.category) == .block }
         guard !blocking.isEmpty else { return (findings, .skipped, []) }
         onClaudeRun()
         do {
-            let (outcome, result) = try await reviewer.verify(VerifyInput(
-                key: key, title: title, body: body, ticket: ticket, diff: diff, worktree: worktree, findings: blocking))
+            var input = VerifyInput(key: key, title: title, body: body, ticket: ticket, diff: diff, worktree: worktree, findings: blocking)
+            input.learnings = learnings
+            let (outcome, result) = try await reviewer.verify(input)
             let dropped = outcome.refuted.sorted { $0.key < $1.key }.map { RefutedFinding(finding: blocking[$0.key], reason: $0.value) }
             let kept = findings.filter { f in !dropped.contains { $0.finding == f } }
             return (kept, .checked(CheckedRun(outcome: outcome, result: result)), dropped)

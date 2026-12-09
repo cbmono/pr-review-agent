@@ -69,6 +69,25 @@ struct PRProcessor: Sendable {
         return outcome
     }
 
+    /// What the prompts are shown for this PR's repo; empty with learnings off or unreadable.
+    func learnings(for key: PRKey) -> [Learning] {
+        (try? deps.learnings?.forPrompt(repo: "\(key.owner)/\(key.repo)")) ?? []
+    }
+
+    /// Kept until the PR merges (applied) or closes (dropped).
+    func keepLearningUpdates(_ updates: [LearningUpdate], _ key: PRKey) {
+        guard let store = deps.learnings else { return }
+        for u in updates {
+            do { try store.addPendingUpdate(learningId: u.id, prKey: key, action: u.action, text: u.text, reason: u.reason) }
+            catch { deps.log?.error("\(key.id) learning update not kept: \(error)") }
+        }
+    }
+
+    func settleLearningUpdates(_ key: PRKey, merged: Bool) {
+        do { try deps.learnings?.applyPendingUpdates(prKey: key, merged: merged) }
+        catch { deps.log?.error("\(key.id) learning updates not applied: \(error)") }
+    }
+
     func queueLearning(_ inputs: [LearnInput], _ key: PRKey) {
         guard !inputs.isEmpty, LearningRecorder(deps: deps).isOn else { return }
         learnQueue.withLock { $0[key, default: []] += inputs }
@@ -155,6 +174,7 @@ struct PRProcessor: Sendable {
             record.merged = merged
             try deps.state.save(record)
             try deps.state.setCursor(Cursor.headSeen(key), nil)
+            settleLearningUpdates(key, merged: merged)
         case .handsOff:
             record.state = .handsOff
             try deps.state.save(record)
@@ -196,10 +216,12 @@ struct PRProcessor: Sendable {
         do {
             let worktree = try await deps.repos.prepare(record.key, headSha: snapshot.headSha, baseRef: snapshot.baseRef)
             do {
-                step = try await pipeline.run(PipelineInput(
+                var input = PipelineInput(
                     key: record.key, title: snapshot.title, body: snapshot.body, ticket: ticket,
                     baseSha: snapshot.baseSha, headSha: snapshot.headSha, worktree: worktree,
-                    threads: try deps.state.threads(for: record.key)), config: config)
+                    threads: try deps.state.threads(for: record.key))
+                input.learnings = learnings(for: record.key)
+                step = try await pipeline.run(input, config: config)
             } catch {
                 await deps.repos.release(worktree)
                 throw error
@@ -231,7 +253,9 @@ struct PRProcessor: Sendable {
             countCommitRound(record.key)
             record.failures = 0
             record.lastError = nil
-            let findings = reviewed.toPost
+            let shown = learnings(for: record.key)
+            let findings = reviewed.toPost.map { LearningCitation.cite($0, learnings: shown) }
+            keepLearningUpdates(reviewed.outcome.learningUpdates, record.key)
             if findings.isEmpty {
                 try deps.state.save(record)
                 try await approveIfSafe(&record, config: config)
@@ -601,6 +625,7 @@ struct PRProcessor: Sendable {
                         record.merged = status.lifecycle == .merged
                         try deps.state.save(record)
                     }
+                    settleLearningUpdates(key, merged: status.lifecycle == .merged)
                     try deps.state.setCursor(cursor, "done")
                 }
             } catch {
@@ -618,11 +643,11 @@ struct PRProcessor: Sendable {
     /// The double-check of a follow-up; see `ReviewPipeline.doubleCheck`.
     func doubleChecked(
         _ findings: [Finding], _ key: PRKey, _ snapshot: PRSnapshot, ticket: String?, diff: [FileDiff], worktree: URL,
-        config: AgentConfig
+        config: AgentConfig, learnings: [Learning] = []
     ) async throws -> (kept: [Finding], check: CheckedRun?) {
         let checked = try await pipeline.doubleCheck(
             findings, key, title: snapshot.title, body: snapshot.body, ticket: ticket, diff: diff, worktree: worktree,
-            config: config)
+            config: config, learnings: learnings)
         noteCheck(checked.check, refuted: checked.refuted, key)
         return (checked.kept, checked.check.run)
     }

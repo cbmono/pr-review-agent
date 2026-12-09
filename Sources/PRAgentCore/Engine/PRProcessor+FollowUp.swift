@@ -103,7 +103,10 @@ extension PRProcessor {
                 try await escalate(&record, reason, config: config)
                 return false
             }
+            let shown = learnings(for: key)
             let findings = notRaised(commentable(outcome.newFindings, key, in: diff), key, threads: open + resolved, config: config)
+                .map { LearningCitation.cite($0, learnings: shown) }
+            keepLearningUpdates(outcome.learningUpdates, key)
             let stuck = try await countOpenRounds(
                 key, open, outcome, closed: closed, replies: replies, held: held, newCommits: newCommits, snapshot, config: config)
             // A held thread is judged again with the diff next pass; reply-only, `fixed` would be impossible.
@@ -151,9 +154,11 @@ extension PRProcessor {
             input.blockingAreas = config.blockingAreas
             input.askedThreads = asked
             input.ticket = ticket
+            input.learnings = learnings(for: key)
             var (outcome, result) = try await deps.reviewer.followUp(input)
             let (kept, check) = try await doubleChecked(
-                outcome.newFindings, key, snapshot, ticket: ticket, diff: diff, worktree: worktree, config: config)
+                outcome.newFindings, key, snapshot, ticket: ticket, diff: diff, worktree: worktree, config: config,
+                learnings: input.learnings)
             outcome.newFindings = kept
             return .judged(outcome, result, stats, diff: diff, check: check)
         } catch let error as ClaudeError {

@@ -52,6 +52,18 @@ public enum LearningUpdateAction: String, Sendable, Codable {
     case update, retire
 }
 
+/// A learning a review says the PR makes out of date: new text, or retired.
+public struct LearningUpdate: Equatable, Codable, Sendable {
+    public var id: Int64
+    public var action: LearningUpdateAction
+    public var text: String
+    public var reason: String
+
+    public init(id: Int64, action: LearningUpdateAction, text: String, reason: String) {
+        self.id = id; self.action = action; self.text = text; self.reason = reason
+    }
+}
+
 /// A change to a learning a PR asked for, applied when that PR merges.
 public struct PendingLearningUpdate: Equatable, Sendable {
     public var learningId: Int64

@@ -80,4 +80,26 @@ struct LearnerTests {
         #expect(learning.sources.first?.kind == .authorRight)
         #expect(learning.sources.first?.url.absoluteString.hasPrefix("https://github.com/acme/monorepo/pull/1#discussion_r") == true)
     }
+
+    @Test func test_mergedPR_appliesItsLearningUpdates() async throws {
+        let h = try EngineHarness.make(learning: true)
+        let id = try h.learnings.add(scope: "acme/monorepo", text: "Checks live in b().", area: .bug, source: source())
+        h.post()
+        h.open()
+        var outcome = ReviewOutcome(verdict: .approve, findings: [], dropped: [], raw: "{}")
+        outcome.learningUpdates = [LearningUpdate(id: id, action: .update, text: "Checks live in c().", reason: "moved")]
+        h.reviewer.reviews = [.success(outcome)]
+        _ = await h.tick()
+        #expect(try h.learnings.all().first?.text == "Checks live in b().")
+
+        // Approved PRs are checked for a merge every 2 h.
+        h.github.snapshots[key]?.lifecycle = .merged
+        h.advance(2 * 3600 + 60)
+        _ = await h.tick()
+
+        let l = try #require(try h.learnings.all().first)
+        #expect(l.text == "Checks live in c().")
+        #expect(l.sources.last?.kind == .prUpdate)
+        #expect(try h.learnings.pendingUpdates(prKey: key).isEmpty)
+    }
 }
