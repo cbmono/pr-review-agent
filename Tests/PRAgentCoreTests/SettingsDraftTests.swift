@@ -1,0 +1,141 @@
+import Testing
+import Foundation
+@testable import PRAgentCore
+
+struct SettingsDraftTests {
+    @Test func test_roundTrip_unchangedDraftReproducesConfig() {
+        var c = AgentConfig.sample
+        c.allowlist = ["U01ABCDEF2", "U02ABCDEF3"]
+        c.autoApprove = AutoApproveConfig(enabled: true, people: ["U03ABCDEF4"])
+        c.orgs = ["a", "b"]
+        c.mode = .live
+        c.notifications = false
+        c.reviewAreas[.bug] = .comment
+        c.reviewAreas[.style] = .off
+        #expect(SettingsDraft(config: c).config(base: c) == c)
+    }
+
+    @Test func test_save_keepsCurrentModeAndAutoApprove_unlessTheFormChangedThem() {
+        var atLoad = AgentConfig.sample
+        atLoad.autoApprove.enabled = false
+        let loaded = SettingsDraft(config: atLoad)
+
+        // Turned on from the menu (and the mode applied elsewhere) while the form stayed open on another field.
+        var current = atLoad
+        current.autoApprove.enabled = true
+        current.mode = .live
+        var draft = loaded
+        draft.model = "sonnet"
+        let kept = draft.config(base: current, loaded: loaded)
+        #expect(kept.autoApprove.enabled)
+        #expect(kept.mode == .live)
+        #expect(kept.model == "sonnet")
+
+        // Changed in the form: the form wins over the current config.
+        var edited = loaded
+        edited.autoApproveEnabled = true
+        edited.mode = .live
+        let changed = edited.config(base: atLoad, loaded: loaded)
+        #expect(changed.autoApprove.enabled)
+        #expect(changed.mode == .live)
+
+        var off = SettingsDraft(config: current)
+        let onAtLoad = off
+        off.autoApproveEnabled = false
+        #expect(!off.config(base: current, loaded: onAtLoad).autoApprove.enabled)
+    }
+
+    @Test func test_listsShowOneEntryPerLine() {
+        var c = AgentConfig.sample
+        c.orgs = ["a", "b"]
+        c.slack.channels = ["C1ABC", "C2ABC"]
+        let d = SettingsDraft(config: c)
+        #expect(d.orgsText == "a\nb")
+        #expect(d.channelsText == "C1ABC\nC2ABC")
+    }
+
+    @Test func test_config_trimsDropsEmptiesAndUnwrapsMentions() {
+        var d = SettingsDraft(config: AgentConfig.sample)
+        d.allowlistText = "  U01ABCDEF2 \n\n<@U02ABCDEF3>\n\t\n <@U03ABCDEF4> \r\n"
+        d.autoApprovePeopleText = "\nU04ABCDEF5\n"
+        d.orgsText = " acme \n \n other "
+        d.channelsText = "\nC0REVIEW1\n"
+        d.githubUser = "  me  "
+        let c = d.config(base: AgentConfig.sample)
+        #expect(c.allowlist == ["U01ABCDEF2", "U02ABCDEF3", "U03ABCDEF4"])
+        #expect(c.autoApprove.people == ["U04ABCDEF5"])
+        #expect(c.orgs == ["acme", "other"])
+        #expect(c.slack.channels == ["C0REVIEW1"])
+        #expect(c.github.user == "me")
+    }
+
+    @Test func test_config_keepsBaseFieldsTheDraftDoesNotEdit() {
+        var base = AgentConfig.sample
+        base.slack.channels = ["C9ZZZ"]
+        var d = SettingsDraft(config: base)
+        d.model = "sonnet"
+        let c = d.config(base: base)
+        #expect(c.model == "sonnet")
+        #expect(c.slack.channels == ["C9ZZZ"])
+    }
+
+    @Test func test_errors_emptyForDefaults() {
+        #expect(SettingsDraft(config: AgentConfig.sample).errors.isEmpty)
+    }
+
+    @Test func test_errors_reportBadChannelAndMemberId() {
+        var d = SettingsDraft(config: AgentConfig.sample)
+        d.channelsText = "abc"
+        d.allowlistText = "not-an-id\n<@U01ABCDEF2>"
+        let e = d.errors
+        #expect(e.contains { $0.contains("\"abc\"") })
+        #expect(e.contains { $0.contains("\"not-an-id\"") })
+        #expect(e.count == 2)
+    }
+
+    @Test func test_errors_emptyOrgsAndChannelsAreErrors() {
+        var d = SettingsDraft(config: AgentConfig.sample)
+        d.orgsText = "  \n"
+        d.channelsText = ""
+        #expect(d.errors.count == 2)
+    }
+
+    @Test func test_errors_numericFieldsOutOfRange() {
+        var d = SettingsDraft(config: AgentConfig.sample)
+        d.tickMinutes = 0
+        d.parallelRuns = 9
+        d.maxDiffLines = 50
+        #expect(d.errors.count == 3)
+    }
+
+    @Test func test_needsEngineRebuild_falseForTickTimeFields() {
+        let old = AgentConfig.sample
+        var new = old
+        new.mode = .live
+        new.tickMinutes = 10
+        new.allowlist = ["U01ABCDEF2"]
+        new.orgs = ["x"]
+        new.slack.channels = ["C1ABC"]
+        new.limits.parallelRuns = 5
+        new.reviewAreas[.bug] = .off
+        new.notifications = false
+        new.autoApprove.enabled = true
+        #expect(!SettingsDraft.needsEngineRebuild(old: old, new: new))
+    }
+
+    @Test func test_needsEngineRebuild_trueForEachBuildTimeField() {
+        let old = AgentConfig.sample
+        var variants: [AgentConfig] = []
+        for edit: (inout AgentConfig) -> Void in [
+            { $0.model = "sonnet" }, { $0.effort = "low" }, { $0.github.user = "other" },
+            { $0.tools.gh = "/x/gh" }, { $0.tools.git = "/x/git" }, { $0.tools.claude = "/x/claude" },
+            { $0.slack.searchTool = "mcp__s" }, { $0.slack.reactTool = "mcp__r" },
+        ] {
+            var c = old
+            edit(&c)
+            variants.append(c)
+        }
+        #expect(variants.count == 8)
+        for v in variants { #expect(SettingsDraft.needsEngineRebuild(old: old, new: v)) }
+    }
+}

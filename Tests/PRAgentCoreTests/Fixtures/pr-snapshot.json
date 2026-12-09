@@ -1,0 +1,71 @@
+{
+  "data": {
+    "repository": {
+      "pullRequest": {
+        "title": "Add retry to partner sync",
+        "body": "Retries the partner sync on 5xx.",
+        "author": { "login": "bob" },
+        "state": "OPEN",
+        "isDraft": false,
+        "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "baseRefOid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "baseRefName": "main",
+        "commits": {
+          "nodes": [
+            {
+              "commit": {
+                "committedDate": "2026-11-12T08:30:00Z",
+                "statusCheckRollup": {
+                  "contexts": {
+                    "pageInfo": { "hasNextPage": false },
+                    "nodes": [
+                      { "__typename": "CheckRun", "name": "build", "status": "COMPLETED", "conclusion": "SUCCESS", "isRequired": true },
+                      { "__typename": "StatusContext", "context": "CodeRabbit", "state": "PENDING", "isRequired": false }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "reviews": {
+          "nodes": [
+            { "databaseId": 76, "author": { "__typename": "User", "login": "carol" }, "state": "APPROVED", "commit": { "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }, "submittedAt": "2026-11-12T09:00:00Z" },
+            { "databaseId": 77, "author": { "__typename": "User", "login": "octo-reviewer" }, "state": "CHANGES_REQUESTED", "commit": { "oid": "cccccccccccccccccccccccccccccccccccccccc" }, "submittedAt": "2026-11-12T09:10:00Z" },
+            { "databaseId": 78, "author": { "__typename": "User", "login": "octo-reviewer" }, "state": "DISMISSED", "commit": { "oid": "cccccccccccccccccccccccccccccccccccccccc" }, "submittedAt": "2026-11-12T09:20:00Z" }
+          ]
+        },
+        "reviewThreads": {
+          "pageInfo": { "hasPreviousPage": true },
+          "nodes": [
+            {
+              "id": "PRRT_1",
+              "isResolved": false,
+              "resolvedBy": null,
+              "path": "src/sync.ts",
+              "line": 42,
+              "comments": {
+                "nodes": [
+                  { "databaseId": 101, "author": { "login": "octo-reviewer" }, "body": "Retry loop never stops on 4xx.", "createdAt": "2026-11-12T09:10:00Z" },
+                  { "databaseId": 102, "author": { "login": "bob" }, "body": "Good catch, fixing.", "createdAt": "2026-11-12T09:15:00Z" }
+                ]
+              }
+            },
+            {
+              "id": "PRRT_2",
+              "isResolved": true,
+              "resolvedBy": { "login": "bob" },
+              "path": "src/util.ts",
+              "line": null,
+              "comments": {
+                "nodes": [
+                  { "databaseId": 103, "author": { "login": "octo-reviewer" }, "body": "Token logged in plain text.", "createdAt": "2026-11-12T09:11:00Z" }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

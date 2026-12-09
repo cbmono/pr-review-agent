@@ -1,0 +1,451 @@
+import PRAgentCore
+import SwiftUI
+
+struct SettingsView: View {
+    @State private var model = AppModel.shared
+    @State private var draft = SettingsDraft(config: AppModel.shared.config)
+    /// The form as last loaded; the draft is dirty when it differs.
+    @State private var loaded = SettingsDraft(config: AppModel.shared.config)
+    @State private var report: HealthReport?
+    @State private var checking = false
+    @State private var pane: Pane = .general
+
+    private static let memberHelp = "In Slack open the person's profile, ⋯ → Copy member ID, or copy the link to the profile."
+    private static let efforts = ["low", "medium", "high", "xhigh", "max"]
+
+    private enum Pane: CaseIterable, Identifiable {
+        case general, whoAndWhere, autoApprove, review, limits, tools
+        var id: Self { self }
+
+        var title: String {
+            switch self {
+            case .general: "General"
+            case .whoAndWhere: "Who & where"
+            case .autoApprove: "Auto-approve"
+            case .review: "Review"
+            case .limits: "Limits"
+            case .tools: "Tools"
+            }
+        }
+
+        var subtitle: String {
+            switch self {
+            case .general: "Mode, schedule and notifications."
+            case .whoAndWhere: "Whose PRs to review, and where they are posted."
+            case .autoApprove: "People whose PRs are approved without a review."
+            case .review: "The Claude model and what it checks."
+            case .limits: "How much runs at once, and what is too big to review."
+            case .tools: "Where gh, git and claude live, and whether they work."
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .general: "gearshape.fill"
+            case .whoAndWhere: "person.2.fill"
+            case .autoApprove: "bolt.fill"
+            case .review: "text.magnifyingglass"
+            case .limits: "gauge.with.dots.needle.67percent"
+            case .tools: "wrench.and.screwdriver.fill"
+            }
+        }
+
+        var color: Color {
+            switch self {
+            case .general: .gray
+            case .whoAndWhere: .blue
+            case .autoApprove: .orange
+            case .review: .purple
+            case .limits: .green
+            case .tools: .indigo
+            }
+        }
+    }
+
+    var body: some View {
+        // A fixed sidebar, not NavigationSplitView: the Settings window would not honor its column width.
+        HStack(spacing: 0) {
+            sidebar
+            Divider()
+            VStack(spacing: 0) {
+                Form {
+                    paneHeader(pane)
+                    sections(pane)
+                }
+                .formStyle(.grouped)
+                Divider()
+                footer
+            }
+        }
+        .navigationTitle(pane.title)
+        .frame(width: 780, height: 560)
+        .onAppear {
+            reload()
+            model.lookUpNames([draft.allowlistText, draft.channelsText, draft.autoApprovePeopleText].flatMap(SlackIDs.lines))
+        }
+        // A change made elsewhere (the menu's auto-approve switch, a queued apply) shows up unless the form is being edited.
+        .onChange(of: model.config) { if draft == loaded { reload() } }
+    }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(Pane.allCases) { item in
+                Button {
+                    pane = item
+                } label: {
+                    HStack(spacing: 8) {
+                        IconBadge(symbol: item.symbol, color: item.color, size: 22, shape: .roundedSquare)
+                        Text(item.title)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(
+                        pane == item ? Color.accentColor.opacity(0.18) : .clear,
+                        in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            Spacer()
+        }
+        .padding(10)
+        .frame(width: 200)
+        .background(.background.secondary)
+    }
+
+    private var errors: [String] { draft.errors }
+
+    private func reload() {
+        draft = SettingsDraft(config: model.config)
+        draft.openAtLogin = LoginItem.isEnabled
+        loaded = draft
+    }
+
+    private func paneHeader(_ pane: Pane) -> some View {
+        HStack(spacing: 12) {
+            IconBadge(symbol: pane.symbol, color: pane.color, size: 40, shape: .roundedSquare)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(pane.title).font(.title2.bold())
+                Text(pane.subtitle).font(.callout).foregroundStyle(.secondary)
+            }
+        }
+        .listRowBackground(Color.clear)
+        .listRowInsets(EdgeInsets())
+        .padding(.bottom, 4)
+    }
+
+    @ViewBuilder private func sections(_ pane: Pane) -> some View {
+        switch pane {
+        case .general: general
+        case .whoAndWhere: whoAndWhere
+        case .autoApprove: autoApprove
+        case .review: review
+        case .limits: limits
+        case .tools: tools
+        }
+    }
+
+    private var footer: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(errors, id: \.self) { Notice(symbol: "exclamationmark.triangle.fill", text: $0, color: .red) }
+            HStack {
+                if draft != loaded {
+                    Label("Unsaved changes", systemImage: "circle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .imageScale(.small)
+                }
+                Spacer()
+                Button("Revert") { reload() }
+                    .disabled(draft == loaded)
+                Button("Save") { if model.saveSettings(draft, loaded: loaded) { loaded = draft } }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!errors.isEmpty)
+            }
+            .controlSize(.large)
+        }
+        .padding(12)
+    }
+
+    // MARK: - Panes
+
+    @ViewBuilder private var general: some View {
+        Section {
+            Picker("Mode", selection: $draft.mode) {
+                Text("Dry-run").tag(Mode.dryRun)
+                Text("Live").tag(Mode.live)
+            }
+            .pickerStyle(.segmented)
+            Stepper("Check every \(draft.tickMinutes) min", value: $draft.tickMinutes, in: 1...60)
+        } footer: {
+            Text(draft.mode == .live
+                 ? "Live posts reviews, approvals and ✅ reactions as \(draft.githubUser)."
+                 : "Dry-run records what it would do and posts nothing on its own.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        Section {
+            Toggle("Open at login", isOn: $draft.openAtLogin)
+            Toggle("Notifications", isOn: $draft.notifications)
+        }
+    }
+
+    @ViewBuilder private var whoAndWhere: some View {
+        Section {
+            SlackIDList(text: $draft.allowlistText, kind: .member)
+        } header: {
+            countedHeader("Allowlist", draft.allowlistText)
+        } footer: {
+            help(Self.memberHelp)
+        }
+        Section {
+            SlackIDList(text: $draft.channelsText, kind: .channel)
+            DisclosureGroup("Advanced") {
+                TextField("Slack search tool", text: $draft.searchTool)
+                TextField("Slack react tool", text: $draft.reactTool)
+            }
+        } header: {
+            countedHeader("Slack channels", draft.channelsText)
+        } footer: {
+            help("In Slack open the channel, then copy the channel ID or the channel link.")
+        }
+        Section {
+            TextField("GitHub user", text: $draft.githubUser)
+            orgs(text: $draft.orgsText)
+        } header: {
+            countedHeader("GitHub orgs", draft.orgsText)
+        } footer: {
+            help("Orgs one per line. The agent reviews and approves as the GitHub user.")
+        }
+        Section {
+            orgs(text: $draft.botLoginsText)
+        } header: {
+            countedHeader("Bot accounts", draft.botLoginsText)
+        } footer: {
+            help("GitHub logins, one per line. A bot's approval does not count, so the agent still reviews; its replies start no follow-up. [bot] apps are already known.")
+        }
+    }
+
+    @ViewBuilder private var autoApprove: some View {
+        Section {
+            Toggle("Auto-approve", isOn: Binding(
+                get: { draft.autoApproveEnabled },
+                set: { on in
+                    draft.autoApproveEnabled = on && model.confirmAutoApprove(user: draft.githubUser)
+                }))
+        } footer: {
+            help("Approves every PR by these people without a review or CI check.")
+        }
+        Section {
+            SlackIDList(text: $draft.autoApprovePeopleText, kind: .member)
+        } header: {
+            countedHeader("People", draft.autoApprovePeopleText)
+        } footer: {
+            help(Self.memberHelp)
+        }
+    }
+
+    @ViewBuilder private var review: some View {
+        Section("Claude") {
+            TextField("Model", text: $draft.model)
+            Picker("Effort", selection: $draft.effort) {
+                ForEach(Self.efforts.contains(draft.effort) ? Self.efforts : Self.efforts + [draft.effort], id: \.self) {
+                    Text($0).tag($0)
+                }
+            }
+        }
+        Section {
+            ForEach(FindingCategory.allCases, id: \.self) { area in
+                LabeledContent(area.title) {
+                    Picker(area.title, selection: Binding(
+                        get: { draft.reviewAreas[area] ?? area.defaultLevel },
+                        set: { draft.reviewAreas[area] = $0 })) {
+                        Text("Off").tag(ReviewLevel.off)
+                        Text("Comment").tag(ReviewLevel.comment)
+                        Text("Block").tag(ReviewLevel.block)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                }
+            }
+        } header: {
+            Text("Review areas")
+        } footer: {
+            help("Block requests changes. Comment posts a non-blocking suggestion; the agent still approves when nothing blocks.")
+        }
+    }
+
+    @ViewBuilder private var limits: some View {
+        Section {
+            Stepper("Parallel reviews: \(draft.parallelRuns)", value: $draft.parallelRuns, in: 1...8)
+            TextField("Max diff lines", value: $draft.maxDiffLines, format: .number)
+        } footer: {
+            help("A PR with a bigger diff goes to Review by hand instead of Claude.")
+        }
+    }
+
+    @ViewBuilder private var tools: some View {
+        Section("Paths") {
+            TextField("gh", text: $draft.ghPath)
+            TextField("git", text: $draft.gitPath)
+            TextField("claude", text: $draft.claudePath)
+        }
+        Section {
+            HStack {
+                Button("Detect") { detect() }
+                Button("Run health check") { runHealthCheck() }.disabled(checking)
+                if checking { ProgressView().controlSize(.small) }
+            }
+            if let report {
+                line("GitHub", report.gh)
+                line("Claude", report.claude)
+                line("Slack", report.slack)
+            }
+        } header: {
+            Text("Health")
+        }
+    }
+
+    // MARK: - Pieces
+
+    /// A one-per-line editor that reads as part of the grouped form.
+    private func orgs(text: Binding<String>) -> some View {
+        TextEditor(text: text)
+            .font(.body.monospaced())
+            .scrollContentBackground(.hidden)
+            .padding(6)
+            .frame(minHeight: 70, maxHeight: 110)
+            .background(.quinary, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    private func countedHeader(_ title: String, _ text: String) -> some View {
+        let n = text.split(whereSeparator: \.isNewline).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.count
+        return HStack(spacing: 4) {
+            Text(title)
+            Text(verbatim: "\(n)").foregroundStyle(.tertiary)
+        }
+    }
+
+    private func help(_ text: String) -> some View {
+        Text(text).font(.caption).foregroundStyle(.secondary)
+    }
+
+    private func line(_ title: String, _ check: CheckLine) -> some View {
+        LabeledContent {
+            Text(check.detail).foregroundStyle(.secondary).lineLimit(2).multilineTextAlignment(.trailing)
+        } label: {
+            Label {
+                Text(title)
+            } icon: {
+                Image(systemName: check.ok ? "checkmark.circle.fill" : "xmark.circle.fill")
+                    .foregroundStyle(check.ok ? .green : .red)
+            }
+        }
+    }
+
+    private func detect() {
+        let found = ToolDetector.detect(home: FileManager.default.homeDirectoryForCurrentUser.path) {
+            FileManager.default.isExecutableFile(atPath: $0)
+        }
+        draft.ghPath = found.gh
+        draft.gitPath = found.git
+        draft.claudePath = found.claude
+    }
+
+    private func runHealthCheck() {
+        checking = true
+        report = nil
+        Task {
+            report = await model.healthCheck(draft)
+            checking = false
+        }
+    }
+}
+
+/// One row per Slack ID with a name, a remove button, and a paste field to add more. The text keeps one ID per line.
+private struct SlackIDList: View {
+    @Binding var text: String
+    let kind: SlackIDKind
+    @State private var model = AppModel.shared
+    @State private var paste = ""
+    @State private var invalid: [String] = []
+
+    private var isChannel: Bool { kind == .channel }
+
+    var body: some View {
+        ForEach(SlackIDs.lines(text), id: \.self) { id in
+            row(id)
+        }
+        HStack {
+            TextField(
+                "", text: $paste,
+                prompt: Text(isChannel ? "Paste a channel ID or channel link" : "Paste a member ID or Slack profile link")
+            )
+            .labelsHidden()
+            .textFieldStyle(.roundedBorder)
+            .onChange(of: paste) { invalid = [] }
+            .onSubmit(add)
+            Button("Add", action: add)
+                .disabled(paste.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+        if !invalid.isEmpty {
+            Text(
+                (isChannel ? "Not a Slack channel ID or link: " : "Not a Slack member ID or profile link: ")
+                    + invalid.joined(separator: ", "))
+                .font(.caption).foregroundStyle(.red)
+        }
+    }
+
+    private func row(_ id: String) -> some View {
+        let name = model.slackNames[id]
+        let pending = name == nil && model.lookingUp.contains(id)
+        return HStack(spacing: 10) {
+            badge(name)
+            VStack(alignment: .leading, spacing: 1) {
+                if pending {
+                    Text("Looking up…").foregroundStyle(.secondary)
+                } else {
+                    Text(name ?? id).fontWeight(name == nil ? .regular : .semibold)
+                }
+                if name != nil || pending {
+                    Text(id).font(.caption.monospaced()).foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 0)
+            Button {
+                text = SlackIDs.removing(id, from: text)
+            } label: {
+                Image(systemName: "xmark")
+            }
+            .buttonStyle(.borderless)
+            .help("Remove")
+            .accessibilityLabel("Remove \(name ?? id)")
+        }
+    }
+
+    private func badge(_ name: String?) -> some View {
+        let label = isChannel ? "#" : name.map(Self.initials) ?? "··"
+        return Text(isChannel && name == nil ? "··" : label)
+            .font(.system(size: 11, weight: .bold))
+            .foregroundStyle(name == nil ? Color.secondary : .white)
+            .frame(width: 26, height: 26)
+            .background(
+                name == nil ? AnyShapeStyle(.quaternary) : AnyShapeStyle((isChannel ? Color.indigo : .blue).gradient),
+                in: Circle())
+    }
+
+    private static func initials(_ name: String) -> String {
+        let letters = name.split(separator: " ").prefix(2).compactMap(\.first)
+        return String(letters).uppercased()
+    }
+
+    private func add() {
+        let result = SlackIDs.parse(paste, kind: kind)
+        invalid = result.invalid
+        guard !result.ids.isEmpty || result.invalid.isEmpty else { return }
+        text = SlackIDs.adding(result.ids, to: text)
+        if result.invalid.isEmpty { paste = "" }
+        AppModel.shared.lookUpNames(result.ids)
+    }
+}

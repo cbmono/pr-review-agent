@@ -1,0 +1,35 @@
+import Foundation
+
+public enum ConfigValidation {
+    public static func errors(_ c: AgentConfig) -> [String] {
+        var out: [String] = []
+        if !(1...60).contains(c.tickMinutes) { out.append("Tick minutes must be between 1 and 60.") }
+        if !(1...8).contains(c.limits.parallelRuns) { out.append("Parallel runs must be between 1 and 8.") }
+        if c.limits.maxDiffLines < 100 { out.append("Max diff lines must be at least 100.") }
+
+        if c.orgs.isEmpty { out.append("Add at least one GitHub org.") }
+        for org in c.orgs where org.wholeMatch(of: #/^[A-Za-z0-9-]+$/#) == nil { out.append("Org \"\(org)\" is not a valid GitHub name.") }
+
+        if c.github.user.wholeMatch(of: #/^[A-Za-z0-9-]+$/#) == nil { out.append("GitHub user \"\(c.github.user)\" is not a valid GitHub login.") }
+
+        if c.slack.channels.isEmpty { out.append("Add at least one Slack channel.") }
+        for ch in c.slack.channels where ch.wholeMatch(of: #/^[CDG][A-Z0-9]+$/#) == nil { out.append("Slack channel \"\(ch)\" is not a channel ID (C…).") }
+
+        for p in c.allowlist where !isMemberID(p) { out.append("Allowlist entry \"\(p)\" is not a Slack member ID (U…).") }
+        for p in c.autoApprove.people where !isMemberID(p) { out.append("Auto-approve person \"\(p)\" is not a Slack member ID (U…).") }
+
+        if c.enabledAreas.isEmpty { out.append("Turn on at least one review area.") }
+        if c.model.trimmingCharacters(in: .whitespaces).isEmpty { out.append("Model must not be empty.") }
+        if c.effort.trimmingCharacters(in: .whitespaces).isEmpty { out.append("Effort must not be empty.") }
+        if !c.slack.searchTool.hasPrefix("mcp__") { out.append("Slack search tool must start with mcp__.") }
+        if !c.slack.reactTool.hasPrefix("mcp__") { out.append("Slack react tool must start with mcp__.") }
+        for (name, path) in [("gh", c.tools.gh), ("git", c.tools.git), ("claude", c.tools.claude)] where !path.hasPrefix("/") {
+            out.append("Tool path for \(name) must be an absolute path.")
+        }
+        return out
+    }
+
+    private static func isMemberID(_ s: String) -> Bool {
+        s.wholeMatch(of: #/^[UW][A-Z0-9]{8,}$/#) != nil || s.wholeMatch(of: #/^<@[UW][A-Z0-9]{8,}>$/#) != nil
+    }
+}

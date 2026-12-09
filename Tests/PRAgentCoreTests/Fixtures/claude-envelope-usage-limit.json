@@ -1,0 +1,1 @@
+{"type":"result","subtype":"success","is_error":true,"duration_ms":312,"num_turns":1,"result":"Claude AI usage limit reached|1762963200","session_id":"6a90fd4a-21d9-4e1f-b768-a8fdd733f2fd","total_cost_usd":0,"usage":{"input_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0}}

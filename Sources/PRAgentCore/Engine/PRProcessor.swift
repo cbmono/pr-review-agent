@@ -1,0 +1,688 @@
+import Foundation
+import os
+
+/// Handles one PR per `process` call: snapshot, decide, act. One instance serves every PR of a tick.
+struct PRProcessor: Sendable {
+    let deps: EngineDeps
+    let runs = OSAllocatedUnfairLock(initialState: 0)
+    /// Shared with the engine's other paths, so two PRs of one post approved in parallel react once.
+    private let reactions: ReactionGuard
+    private let reactionFailures = OSAllocatedUnfairLock(initialState: [ReactionFailure]())
+
+    init(deps: EngineDeps, reactions: ReactionGuard = ReactionGuard()) {
+        self.deps = deps
+        self.reactions = reactions
+    }
+
+    /// Claude calls made through this instance.
+    var claudeRuns: Int { runs.withLock { $0 } }
+
+    struct Outcome: Sendable {
+        /// For the tick summary. Claude failures are tracked on the PR instead.
+        var errors: [String] = []
+        /// Set only when a Slack-linked PR with no stored row could not be read.
+        var readFailure: ReadFailure?
+    }
+
+    enum ReadFailure: Sendable {
+        /// Not found or forbidden: the same link will not become readable today.
+        case unreadable
+        /// Anything else (network, timeout, 5xx, rate limit, decode, auth): retried every tick.
+        case transient
+    }
+
+    struct ReactionFailure: Sendable {
+        /// `channel:ts`
+        var post: String
+        var message: String
+    }
+
+    /// ✅ attempts that failed during this tick; they are retried on later ticks.
+    var failedReactions: [ReactionFailure] { reactionFailures.withLock { $0 } }
+
+    /// `candidate` is set only for keys with no stored row.
+    func process(_ key: PRKey, candidate: Candidate?, viewer: String, config: AgentConfig) async -> Outcome {
+        let snapshot: PRSnapshot
+        do {
+            snapshot = try await deps.github.snapshot(key)
+        } catch is CancellationError {
+            return Outcome()
+        } catch {
+            let kind: ReadFailure? = candidate == nil ? nil : Self.isUnreadable(error) ? .unreadable : .transient
+            return Outcome(errors: [failed(key, error)], readFailure: kind)
+        }
+        do {
+            try await handle(key, snapshot, candidate: candidate, viewer: viewer, config: config)
+            return Outcome()
+        } catch is CancellationError {
+            return Outcome()
+        } catch {
+            return Outcome(errors: [failed(key, error)])
+        }
+    }
+
+    private func failed(_ key: PRKey, _ error: Error) -> String {
+        let message = "\(key.id): \(error)"
+        deps.log?.error(message)
+        if var record = try? deps.state.record(key) {
+            record.lastError = "\(error)"
+            try? deps.state.save(record)
+        }
+        return message
+    }
+
+    /// GraphQL "Could not resolve to a …" / NOT_FOUND, HTTP 404, or HTTP 403 that is not a rate limit.
+    /// A token-wide auth failure (401, no token) is not about the PR, so it never counts.
+    static func isUnreadable(_ error: Error) -> Bool {
+        let text: String
+        switch error {
+        case GitHubError.command(let t), GitHubError.auth(let t): text = t
+        default: return false
+        }
+        let lower = text.lowercased()
+        if lower.contains("could not resolve to a") || text.contains("NOT_FOUND") || lower.contains("http 404") { return true }
+        return lower.contains("http 403") && lower.firstMatch(of: #/rate[ -]?limit/#) == nil
+    }
+
+    private func handle(_ key: PRKey, _ snapshot: PRSnapshot, candidate: Candidate?, viewer: String, config: AgentConfig) async throws {
+        let now = deps.clock()
+        var record: PRRecord
+        if let stored = try deps.state.record(key) {
+            record = stored
+            if record.title != snapshot.title || record.displayAuthor != snapshot.author {
+                record.title = snapshot.title
+                record.displayAuthor = snapshot.author
+                try deps.state.save(record)
+            }
+        } else {
+            guard let candidate, Discovery.isEligible(snapshot) else { return }
+            record = try deps.state.upsertDiscovered(candidate, title: snapshot.title, author: candidate.poster, displayAuthor: snapshot.author, at: now)
+            deps.log?.info("\(key.id) discovered in \(candidate.slackChannel) at \(candidate.slackTs)")
+        }
+
+        try await recoverLostReview(&record, snapshot, viewer: viewer, config: config)
+        try remapPostedFindings(key, snapshot, viewer: viewer)
+        try noteActedSuggestions(key, snapshot)
+        let ci = ciState(snapshot, now: now, headSeenAt: try headSeenAt(key, sha: snapshot.headSha, now: now))
+        try deps.state.setCursor(Cursor.ci(key), CINote(ci, snapshot).encoded)
+        let threads = try deps.state.threads(for: key)
+        let decision = decide(DecisionInput(
+            record: record, threads: threads, snapshot: snapshot,
+            ownReviewIds: try deps.state.ownReviewIds(key), viewer: viewer, config: config, ci: ci,
+            reopenedAt: try deps.state.reopenedAt(key), judgedReplies: try judgedReplies(key, threads)))
+        if let label = decision.logLabel { deps.log?.info("\(key.id) \(label)") }
+
+        switch decision {
+        case .ignore:
+            return
+        case .wait:
+            // Comments settled, CI not green: tell the author, also when CI turned red after the comments settled.
+            if record.state == .changesRequested, record.reviewedSha == snapshot.headSha,
+               try !deps.state.threads(for: key).contains(where: { $0.status == .open }) {
+                await sayWaitingForCI(key, snapshot, mode: config.mode)
+            }
+        case .close(let merged):
+            record.state = .closed
+            record.closedAt = snapshot.closedAt ?? now
+            record.merged = merged
+            try deps.state.save(record)
+            try deps.state.setCursor(Cursor.headSeen(key), nil)
+        case .handsOff:
+            record.state = .handsOff
+            try deps.state.save(record)
+        case .alreadyApproved(let login):
+            record.state = .approved
+            record.approvedBy = .other
+            record.approvedAt = now
+            try deps.state.save(record)
+            try event(key, .approve, actor: .other, mode: config.mode, target: login, result: "observed")
+        case .escalate(let reason):
+            try await escalate(&record, reason, config: config)
+        case .autoApprove:
+            _ = try await deps.writer.approve(key, sha: snapshot.headSha, actor: .agent, mode: config.mode, payload: "auto-approve")
+            record.state = .approved
+            record.approvedAt = deps.clock()
+            record.approvedBy = .agent
+            record.autoApproved = true
+            try deps.state.save(record)
+            await reactRecordingFailure(record, mode: config.mode)
+        case .review:
+            try await review(&record, snapshot, config: config)
+        case .followUp(let trigger):
+            try await followUp(record, trigger, snapshot: snapshot, config: config)
+        case .approve:
+            try await approveIfSafe(&record, config: config)
+        }
+    }
+
+    // MARK: - First review
+
+    private func review(_ record: inout PRRecord, _ snapshot: PRSnapshot, config: AgentConfig) async throws {
+        if let until = try usageLimitedUntil(), deps.clock() < until {
+            deps.log?.info("\(record.key.id) review waits for the usage limit")
+            return
+        }
+        let ticket = await ticket(record.key, snapshot)
+        let step: PipelineStep
+        do {
+            let worktree = try await deps.repos.prepare(record.key, headSha: snapshot.headSha, baseRef: snapshot.baseRef)
+            do {
+                step = try await pipeline.run(PipelineInput(
+                    key: record.key, title: snapshot.title, body: snapshot.body, ticket: ticket,
+                    baseSha: snapshot.baseSha, headSha: snapshot.headSha, worktree: worktree,
+                    threads: try deps.state.threads(for: record.key)), config: config)
+            } catch {
+                await deps.repos.release(worktree)
+                throw error
+            }
+            await deps.repos.release(worktree)
+        } catch {
+            // Counted like a failed run, so a checkout or diff that keeps failing escalates instead of retrying all day.
+            try await countFailure(&record, error, what: "review", config: config)
+            return
+        }
+
+        switch step {
+        case .tooLarge(let lines):
+            record.diffLines = lines
+            try await escalate(&record, .tooLarge, config: config)
+        case .failed(let error, let stats):
+            try await runFailed(&record, error, snapshot, stats, kind: .review, config: config)
+        case .reviewed(let reviewed):
+            let (outcome, result, stats) = (reviewed.outcome, reviewed.review, reviewed.stats)
+            noteCheck(reviewed.check, refuted: reviewed.refuted, record.key)
+            logRepeats(reviewed.repeats, record.key)
+            let runId = try deps.history.insertRun(runRecord(
+                record, snapshot, stats, kind: .review, config: config, result: result,
+                verdict: outcome.verdict.rawValue, output: outcome.raw))
+            try insertCheckRun(reviewed.check.run, record, snapshot, stats, config: config)
+            let before = record
+            record.rounds += 1
+            record.reviewedSha = snapshot.headSha
+            record.failures = 0
+            record.lastError = nil
+            let findings = reviewed.toPost
+            if findings.isEmpty {
+                try deps.state.save(record)
+                try await approveIfSafe(&record, config: config)
+            } else {
+                // reviewedSha is saved only with the posted review: saved alone it would read as an approve verdict.
+                do {
+                    try await postFindings(&record, snapshot.headSha, findings, runId: runId, config: config)
+                } catch {
+                    // A review that cannot be posted must not re-run Claude every tick.
+                    record = before
+                    try await countFailure(&record, error, what: "review writes", config: config)
+                    return
+                }
+                // Suggestions alone leave the PR as a clean review does: approved once CI is green.
+                if record.state == .new { try await approveIfSafe(&record, config: config) }
+            }
+        }
+    }
+
+    /// Any Block-level finding: one REQUEST_CHANGES review with every finding, suggestions labelled. Only Comment-level
+    /// findings: one COMMENT review, and the record keeps its state. Suggestion threads are stored settled from the start.
+    func postFindings(
+        _ record: inout PRRecord, _ sha: String, _ found: [Finding], runId: Int64, config: AgentConfig
+    ) async throws {
+        let key = record.key
+        let findings = found.map { f -> Finding in
+            guard config.level(f.category) == .comment, !ActionWriter.isSuggestion(f.comment) else { return f }
+            var labelled = f
+            labelled.comment = ActionWriter.suggestionLabel + f.comment
+            return labelled
+        }
+        let blocking = findings.contains { !ActionWriter.isSuggestion($0.comment) }
+        let posted = blocking
+            ? try await deps.writer.requestChanges(key, sha: sha, findings: findings, mode: config.mode)
+            : try await deps.writer.comment(key, sha: sha, findings: findings, mode: config.mode)
+        let live = config.mode == .live
+        var roots = Dictionary(zip(posted.threadNodeIds, posted.rootCommentIds), uniquingKeysWith: { a, _ in a })
+        if live && posted.rootCommentIds.count < findings.count { roots = await rootCommentIds(key) }
+        for (index, finding) in findings.enumerated() {
+            let node = index < posted.threadNodeIds.count ? posted.threadNodeIds[index] : ""
+            let findingId = try deps.history.insertFinding(
+                runId: runId, key: key, finding: finding, posted: live, threadNodeId: node.isEmpty ? nil : node, at: deps.clock())
+            guard !node.isEmpty else { continue }
+            try deps.state.saveThread(Self.thread(
+                key: key, nodeId: node, rootCommentId: roots[node] ?? 0, finding: finding, findingId: findingId, at: deps.clock()))
+        }
+        if !posted.unmappedFindings.isEmpty {
+            deps.log?.error("\(key.id) review \(posted.reviewId): no thread found for findings \(posted.unmappedFindings)")
+        }
+        guard blocking else {
+            try deps.state.save(record)
+            return
+        }
+        record.state = .changesRequested
+        try deps.state.save(record)
+        await reactChangesRequested(record, mode: config.mode)
+    }
+
+    static func settled(_ thread: ThreadRecord) -> SettledThread {
+        SettledThread(path: thread.path, line: thread.line, comment: thread.comment, isSuggestion: thread.resolution == .suggestion)
+    }
+
+    /// The stored thread of a posted finding: open when it blocks, settled as a suggestion when it does not.
+    static func thread(key: PRKey, nodeId: String, rootCommentId: Int64, finding: Finding, findingId: Int64?, at: Date) -> ThreadRecord {
+        let suggestion = ActionWriter.isSuggestion(finding.comment)
+        return ThreadRecord(
+            key: key, nodeId: nodeId, rootCommentId: rootCommentId, path: finding.path, line: finding.line,
+            findingId: findingId, comment: finding.comment, status: suggestion ? .resolved : .open,
+            resolution: suggestion ? .suggestion : nil, resolvedAt: suggestion ? at : nil)
+    }
+
+    /// 💬 on the Slack post once the agent requests changes on any PR linked from it.
+    /// Best effort: a failure is logged, never fails the review, and the next round that requests changes tries again.
+    func reactChangesRequested(_ record: PRRecord, mode: Mode) async {
+        guard !record.isAddedByHand else { return }
+        let channel = record.slackChannel, ts = record.slackTs, emoji = SlackReaction.changesRequested
+        let claim = "\(channel):\(ts):\(emoji)"
+        do {
+            guard try !deps.history.reactionDone(channel: channel, ts: ts, emoji: emoji), reactions.claim(claim) else { return }
+            defer { reactions.release(claim) }
+            try await deps.writer.react(record.key, channel: channel, ts: ts, emoji: emoji, mode: mode)
+        } catch SlackError.usageLimit {
+            deps.log?.info("\(record.key.id) comment reaction skipped: usage limit")
+        } catch {
+            deps.log?.error("\(record.key.id) comment reaction on \(channel):\(ts): \(error)")
+        }
+    }
+
+    /// First comment id per thread node id, read back when the submit could not report them.
+    private func rootCommentIds(_ key: PRKey) async -> [String: Int64] {
+        guard let snapshot = try? await deps.github.snapshot(key) else { return [:] }
+        var roots: [String: Int64] = [:]
+        for thread in snapshot.threads {
+            if let first = thread.comments.first { roots[thread.nodeId] = first.id }
+        }
+        return roots
+    }
+
+    // MARK: - Approval
+
+    /// Tells the author, once per head, that the comments are settled and approval waits for CI: on GitHub the PR
+    /// still reads "changes requested". Best effort.
+    private func sayWaitingForCI(_ key: PRKey, _ snapshot: PRSnapshot, mode: Mode) async {
+        let cursor = Cursor.ciWaitSaid(key)
+        guard (try? deps.state.cursor(cursor)) != snapshot.headSha else { return }
+        let failing = failingChecks(snapshot).prefix(5)
+        let body = "All review comments are addressed. I'll approve once CI is green"
+            + (failing.isEmpty ? "." : "; failing now: \(failing.joined(separator: ", ")).")
+        do {
+            try await deps.writer.commentOnPR(key, body: body, mode: mode)
+            try deps.state.setCursor(cursor, snapshot.headSha)
+        } catch {
+            deps.log?.error("\(key.id) waiting-for-CI comment: \(error)")
+        }
+    }
+
+    /// Approves `reviewedSha` only when a fresh read shows the PR open, at that head, with CI green, and with no
+    /// unresolved thread opened by the viewer (e.g. one the agent posted but could not record).
+    func approveIfSafe(_ record: inout PRRecord, config: AgentConfig) async throws {
+        guard let sha = record.reviewedSha else { return }
+        let fresh = try await deps.github.snapshot(record.key)
+        let now = deps.clock()
+        let ci = ciState(fresh, now: now, headSeenAt: try headSeenAt(record.key, sha: fresh.headSha, now: now))
+        guard fresh.lifecycle == .open, fresh.headSha == sha, ci == .green else {
+            deps.log?.info("\(record.key.id) approval held: \(fresh.lifecycle.rawValue), head \(fresh.headSha), CI \(ci.rawValue)")
+            if fresh.lifecycle == .open, fresh.headSha == sha, record.state == .changesRequested {
+                await sayWaitingForCI(record.key, fresh, mode: config.mode)
+            }
+            return
+        }
+        let viewer = try await deps.github.viewerLogin()
+        // A suggestion never holds approval; its label also covers one whose thread was never mapped to a node id.
+        let suggestions = Set(try deps.state.threads(for: record.key).filter { $0.resolution == .suggestion }.map(\.nodeId))
+        let own = fresh.threads.filter {
+            !$0.isResolved && $0.comments.first?.author.caseInsensitiveCompare(viewer) == .orderedSame
+                && !suggestions.contains($0.nodeId) && !ActionWriter.isSuggestion($0.comments.first?.body ?? "")
+        }
+        guard own.isEmpty else {
+            deps.log?.info("\(record.key.id) approval held: unresolved own threads \(own.map(\.nodeId).joined(separator: ", "))")
+            return
+        }
+        _ = try await deps.writer.approve(record.key, sha: sha, actor: .agent, mode: config.mode, payload: "agent")
+        record.state = .approved
+        record.approvedAt = deps.clock()
+        record.approvedBy = .agent
+        try deps.state.save(record)
+        await reactRecordingFailure(record, mode: config.mode)
+    }
+
+    /// ✅ on the Slack post once every PR linked from it is approved. A live ✅ also needs every approval to be real:
+    /// posted live by the agent or the user, or seen from someone else; a dry-run "would approve" holds it back.
+    func reactIfAllApproved(_ record: PRRecord, mode: Mode) async throws {
+        guard !record.isAddedByHand else { return }
+        let channel = record.slackChannel, ts = record.slackTs
+        let posted = try deps.state.records(slackChannel: channel, ts: ts)
+        guard posted.allSatisfy({ $0.state == .approved }),
+              try mode == .dryRun || posted.allSatisfy({ try $0.approvedBy == .other || hasLiveApproval($0.key) }),
+              try !deps.history.reactionDone(channel: channel, ts: ts),
+              reactions.claim("\(channel):\(ts)")
+        else { return }
+        defer { reactions.release("\(channel):\(ts)") }
+        // Another path may have finished between the check above and the claim.
+        guard try !deps.history.reactionDone(channel: channel, ts: ts) else { return }
+        try await deps.writer.react(record.key, channel: channel, ts: ts, mode: mode)
+    }
+
+    private func hasLiveApproval(_ key: PRKey) throws -> Bool {
+        try deps.state.ownReviews(key).contains { $0.event == .approve && $0.mode == .live }
+    }
+
+    /// A failed ✅ never fails the PR's step: it is kept in `failedReactions` and retried on later ticks.
+    /// A usage limit is not a failure to report: the ✅ is retried once the limit resets.
+    func reactRecordingFailure(_ record: PRRecord, mode: Mode) async {
+        do {
+            try await reactIfAllApproved(record, mode: mode)
+        } catch SlackError.usageLimit {
+            deps.log?.info("\(record.key.id) reaction waits for the usage limit")
+        } catch {
+            let post = "\(record.slackChannel):\(record.slackTs)"
+            let message = "\(record.key.id) reaction on \(post): \(error)"
+            deps.log?.error(message)
+            reactionFailures.withLock { $0.append(ReactionFailure(post: post, message: message)) }
+        }
+    }
+
+    /// Retries ✅ for posts of PRs approved since `since` by the agent or the user, but only where a live attempt
+    /// failed: a post approved in dry-run never earns a live ✅ later, and a `gone` post is never tried again.
+    /// In dry-run only the user's approvals (always live) are retried.
+    func retryReactions(since: Date, mode: Mode) async -> [String] {
+        if let until = try? usageLimitedUntil(), deps.clock() < until { return [] }
+        let records: [PRRecord]
+        do { records = try deps.state.records(in: [.approved]) } catch { return ["reactions: \(error)"] }
+        for record in records {
+            guard let at = record.approvedAt, at >= since,
+                  record.approvedBy == .user || (record.approvedBy == .agent && mode == .live),
+                  (try? needsReactionRetry(record.slackChannel, record.slackTs)) == true
+            else { continue }
+            await reactRecordingFailure(record, mode: .live)
+        }
+        return []
+    }
+
+    private func needsReactionRetry(_ channel: String, _ ts: String) throws -> Bool {
+        let history = deps.history
+        return try history.reactionFailedLive(channel: channel, ts: ts)
+            && !history.reactionDone(channel: channel, ts: ts)
+            && !history.reactionGone(channel: channel, ts: ts)
+    }
+
+    // MARK: - Escalation
+
+    func escalate(_ record: inout PRRecord, _ reason: EscalationReason, config: AgentConfig) async throws {
+        let key = record.key
+        record.previousState = record.state
+        record.state = .escalated
+        record.escalation = reason
+        try deps.state.save(record)
+        try event(key, .escalation, actor: .agent, mode: config.mode, target: reason.rawValue, result: "ok")
+        deps.log?.info("\(key.id) escalated: \(reason.rawValue)")
+        let id = Self.notificationId(reason, record)
+        // A manual release (Settle and resume, Retry) starts a new notification window for the same reason.
+        let since = max(record.firstSeenAt, try releasedAt(key) ?? .distantPast)
+        guard try !deps.history.notified(key, reason: id, since: since) else { return }
+        let url = try link(reason, record)
+        await deps.writer.notify(AgentNotification(
+            id: id, title: "PR needs you: \(key.repo)#\(key.number)",
+            body: Self.copy(reason, diffLines: record.diffLines), url: url), key: key)
+    }
+
+    /// Once per PR and reason; a thread decision once per thread, so a later one on another thread notifies too.
+    private static func notificationId(_ reason: EscalationReason, _ record: PRRecord) -> String {
+        guard reason.isAboutThread, let node = record.escalatedThreadId else { return reason.rawValue }
+        return "\(reason.rawValue):\(node)"
+    }
+
+    private static func copy(_ reason: EscalationReason, diffLines: Int?) -> String {
+        switch reason {
+        case .tooLarge: "\((diffLines ?? 0).formatted(.number.locale(Locale(identifier: "en_US")))) lines — review by hand"
+        case .reviewDismissed: "your change request was dismissed"
+        case .runFailures: "review failed 3 times"
+        case .replyNotConvincing: "reply not convincing"
+        case .fixDeferred: "fix moved to a later PR"
+        case .closedUnfixed: "closed without a fix"
+        }
+    }
+
+    /// The PR, or the thread the user decides on.
+    private func link(_ reason: EscalationReason, _ record: PRRecord) throws -> URL {
+        guard reason.isAboutThread, let node = record.escalatedThreadId,
+              let root = try deps.state.threads(for: record.key).first(where: { $0.nodeId == node })?.rootCommentId,
+              root > 0
+        else { return record.key.url }
+        return URL(string: "\(record.key.url.absoluteString)#discussion_r\(root)") ?? record.key.url
+    }
+
+    // MARK: - Cursors and history
+
+    /// When the agent first saw `sha` as this PR's head (R7): stored per PR, reset whenever the head changes.
+    private func headSeenAt(_ key: PRKey, sha: String, now: Date) throws -> Date {
+        let name = Cursor.headSeen(key)
+        if let value = try deps.state.cursor(name), let bar = value.lastIndex(of: "|"), value[..<bar] == sha,
+           let epoch = Int64(value[value.index(after: bar)...]) {
+            return Date(timeIntervalSince1970: TimeInterval(epoch))
+        }
+        let epoch = Int64(now.timeIntervalSince1970)
+        try deps.state.setCursor(name, "\(sha)|\(epoch)")
+        return Date(timeIntervalSince1970: TimeInterval(epoch))
+    }
+
+    /// Replies never judged twice: every judged one in a settled thread; in an open thread all but one the user still
+    /// decides on (not convinced, deferred), which is judged again once Settle clears the escalation ahead of it.
+    private func judgedReplies(_ key: PRKey, _ threads: [ThreadRecord]) throws -> [String: Int64] {
+        let open = Set(threads.filter { $0.status == .open }.map(\.nodeId))
+        let pending: Set<String> = [ThreadVerdict.notConvinced.rawValue, ThreadVerdict.deferred.rawValue]
+        return try deps.history.latestJudgements(key)
+            .filter { node, judged in !open.contains(node) || !pending.contains(judged.verdict) }
+            .mapValues(\.replyId)
+    }
+
+    private func releasedAt(_ key: PRKey) throws -> Date? {
+        try deps.state.cursor(Cursor.released(key)).flatMap { Int64($0) }.map { Date(timeIntervalSince1970: TimeInterval($0)) }
+    }
+
+    func usageLimitedUntil() throws -> Date? { try deps.state.usageLimitedUntil() }
+
+    /// A suggestion counts as acted on once GitHub marks its thread outdated: the code it points at changed.
+    func noteActedSuggestions(_ key: PRKey, _ snapshot: PRSnapshot) throws {
+        try noteActedSuggestions(key, outdated: Set(snapshot.threads.filter(\.isOutdated).map(\.nodeId)))
+    }
+
+    func noteActedSuggestions(_ key: PRKey, outdated: Set<String>) throws {
+        guard !outdated.isEmpty else { return }
+        let ids = try deps.state.threads(for: key)
+            .filter { $0.resolution == .suggestion && outdated.contains($0.nodeId) }.map(\.nodeId)
+        if !ids.isEmpty { try deps.state.markSuggestionsActed(key, ids, at: deps.clock()) }
+    }
+
+    /// Approved PRs are not read each tick, so a light status read follows them here until they are merged or
+    /// closed: every 2 h, at most `limit` PRs a tick, newest first. It records when (GitHub's time) and whether each
+    /// was merged, and marks their suggestions acted on; closed PRs with open suggestions get one last read.
+    func watchApproved(limit: Int) async {
+        let now = deps.clock()
+        guard let approved = try? deps.state.approvedStillOpen(),
+              let suggested = try? deps.state.prsWithOpenSuggestions(since: now.addingTimeInterval(-30 * 86400)) else { return }
+        var seen = Set<PRKey>()
+        var checked = 0
+        for key in approved + suggested where checked < limit && seen.insert(key).inserted {
+            let cursor = Cursor.watched(key)
+            let last = try? deps.state.cursor(cursor)
+            if last == "done" { continue }
+            if let at = last.flatMap(TimeInterval.init), now.timeIntervalSince1970 - at < 2 * 3600 { continue }
+            checked += 1
+            do {
+                let status = try await deps.github.status(key)
+                try noteActedSuggestions(key, outdated: status.outdatedThreads)
+                if status.lifecycle == .open {
+                    try deps.state.setCursor(cursor, String(Int64(now.timeIntervalSince1970)))
+                } else {
+                    if var record = try deps.state.record(key), record.closedAt == nil {
+                        record.closedAt = status.closedAt ?? now
+                        record.merged = status.lifecycle == .merged
+                        try deps.state.save(record)
+                    }
+                    try deps.state.setCursor(cursor, "done")
+                }
+            } catch {
+                if error is CancellationError { return }
+                deps.log?.error("\(key.id) status read failed: \(error)")
+            }
+        }
+    }
+
+    var pipeline: ReviewPipeline {
+        let runs = runs
+        return ReviewPipeline(repos: deps.repos, reviewer: deps.reviewer, onClaudeRun: { runs.withLock { $0 += 1 } })
+    }
+
+    /// The double-check of a follow-up; see `ReviewPipeline.doubleCheck`.
+    func doubleChecked(
+        _ findings: [Finding], _ key: PRKey, _ snapshot: PRSnapshot, ticket: String?, diff: [FileDiff], worktree: URL,
+        config: AgentConfig
+    ) async throws -> (kept: [Finding], check: CheckedRun?) {
+        let checked = try await pipeline.doubleCheck(
+            findings, key, title: snapshot.title, body: snapshot.body, ticket: ticket, diff: diff, worktree: worktree,
+            config: config)
+        noteCheck(checked.check, refuted: checked.refuted, key)
+        return (checked.kept, checked.check.run)
+    }
+
+    /// Logs what the double-check dropped. A usage limit or expired login of a failed check still pauses runs.
+    func noteCheck(_ check: VerifyCheck, refuted: [RefutedFinding], _ key: PRKey) {
+        for r in refuted {
+            deps.log?.info("\(key.id) dropped refuted finding \(r.finding.path):\(r.finding.line): \(r.reason)")
+        }
+        guard case .failed(let error) = check else { return }
+        switch error as? ClaudeError {
+        case .usageLimit(let resetAt)?: _ = try? deps.state.setUsageLimited(resetAt: resetAt, now: deps.clock())
+        case .loginExpired?: _ = try? deps.state.setLoginExpired(now: deps.clock())
+        default: break
+        }
+        deps.log?.error("\(key.id) double-check failed, posting findings unchecked: \(error)")
+    }
+
+    func insertCheckRun(
+        _ check: CheckedRun?, _ record: PRRecord, _ snapshot: PRSnapshot, _ stats: DiffStats, config: AgentConfig
+    ) throws {
+        guard let check else { return }
+        _ = try deps.history.insertRun(runRecord(
+            record, snapshot, stats, kind: .verify, config: config, result: check.result, output: check.outcome.raw))
+    }
+
+    /// The PR's Jira ticket text, read once per ticket key and cached; nil without a ticket or when it cannot be read.
+    /// A ticket that cannot be read is not asked again until Re-review or a new key; an outage is retried next run.
+    func ticket(_ key: PRKey, _ snapshot: PRSnapshot) async -> String? {
+        guard let jira = deps.jira, let ticketKey = TicketKey.find(title: snapshot.title, body: snapshot.body) else { return nil }
+        let cursor = Cursor.ticket(key)
+        if let cached = try? deps.state.cursor(cursor), let bar = cached.firstIndex(of: "|"), cached[..<bar] == ticketKey {
+            let text = String(cached[cached.index(after: bar)...])
+            return text.isEmpty ? nil : text
+        }
+        runs.withLock { $0 += 1 }
+        do {
+            let text = try await jira.issue(ticketKey)
+            try? deps.state.setCursor(cursor, "\(ticketKey)|\(text)")
+            return text
+        } catch {
+            switch error as? ClaudeError {
+            case .usageLimit?, .loginExpired?, .offline?: break
+            default: try? deps.state.setCursor(cursor, "\(ticketKey)|")
+            }
+            deps.log?.error("\(key.id) ticket \(ticketKey) not read, reviewing without it: \(error)")
+            return nil
+        }
+    }
+
+    /// A usage limit pauses every run until its reset; any other failure counts toward `runFailures`.
+    func runFailed(
+        _ record: inout PRRecord, _ error: ClaudeError, _ snapshot: PRSnapshot, _ stats: DiffStats,
+        kind: HistoryStore.RunKind, config: AgentConfig
+    ) async throws {
+        switch error {
+        case .usageLimit(let resetAt):
+            let until = try deps.state.setUsageLimited(resetAt: resetAt, now: deps.clock())
+            deps.log?.info("Claude usage limit: reviews wait until \(until.formatted(.iso8601))")
+            return
+        case .loginExpired(let message):
+            let until = try deps.state.setLoginExpired(now: deps.clock())
+            deps.log?.error("Claude login expired: reviews wait until \(until.formatted(.iso8601)) (\(message))")
+            return
+        case .offline(let message):
+            deps.log?.error("\(record.key.id) \(kind.rawValue) offline, retried next tick: \(message)")
+            return
+        default:
+            break
+        }
+        _ = try deps.history.insertRun(runRecord(record, snapshot, stats, kind: kind, config: config, result: nil, error: "\(error)"))
+        try await countFailure(&record, error, what: kind.rawValue, config: config)
+    }
+
+    /// The third failure in a row escalates `runFailures`. Cancelled work (the app quitting) is no failure.
+    func countFailure(_ record: inout PRRecord, _ error: Error, what: String, config: AgentConfig) async throws {
+        if error is CancellationError { throw error }
+        record.failures += 1
+        record.lastError = "\(error)"
+        deps.log?.error("\(record.key.id) \(what) failed (\(record.failures)): \(error)")
+        if record.failures >= 3 {
+            try await escalate(&record, .runFailures, config: config)
+        } else {
+            try deps.state.save(record)
+        }
+    }
+
+    func runRecord(
+        _ record: PRRecord, _ snapshot: PRSnapshot, _ stats: DiffStats, kind: HistoryStore.RunKind, config: AgentConfig,
+        result: ClaudeResult?, verdict: String? = nil, output: String? = nil, error: String? = nil
+    ) -> HistoryStore.ClaudeRunRecord {
+        HistoryStore.ClaudeRunRecord(
+            key: record.key, round: record.rounds + 1, kind: kind, headSha: snapshot.headSha, baseSha: snapshot.baseSha,
+            model: config.model, effort: config.effort, diffLines: stats.lines, diffFiles: stats.files,
+            durationMs: result?.durationMs ?? 0, usage: result?.usage ?? TokenUsage(), costUSD: result?.costUSD ?? 0,
+            verdict: verdict, outputJSON: output, error: error, at: deps.clock())
+    }
+
+    private func event(_ key: PRKey, _ kind: HistoryStore.EventKind, actor: Actor, mode: Mode, target: String, result: String) throws {
+        try deps.history.insertEvent(.init(
+            key: key, kind: kind, actor: actor, mode: mode, target: target, payload: "", result: result, at: deps.clock()))
+    }
+}
+
+private extension Decision {
+    /// nil for decisions that change nothing, so idle ticks stay out of the log.
+    var logLabel: String? {
+        switch self {
+        case .ignore, .wait: nil
+        case .close(let merged): merged ? "close (merged)" : "close"
+        case .handsOff: "handsOff"
+        case .escalate(let reason): "escalate \(reason.rawValue)"
+        case .alreadyApproved(let login): "alreadyApproved by \(login)"
+        case .autoApprove: "autoApprove"
+        case .review: "review"
+        case .followUp: "followUp"
+        case .approve: "approve"
+        }
+    }
+}
+
+/// Posts a ✅ was attempted for since the last `newTick()`, shared by the tick, the retry sweep and manual approvals,
+/// so a post is tried once per tick even when the attempt fails. Posts mid-attempt survive `newTick()`.
+final class ReactionGuard: Sendable {
+    private struct Posts { var attempted = Set<String>(); var active = Set<String>() }
+    private let posts = OSAllocatedUnfairLock(initialState: Posts())
+
+    func claim(_ post: String) -> Bool {
+        posts.withLock { p in
+            guard p.attempted.insert(post).inserted else { return false }
+            p.active.insert(post)
+            return true
+        }
+    }
+
+    func release(_ post: String) { posts.withLock { _ = $0.active.remove(post) } }
+
+    func newTick() { posts.withLock { $0.attempted = $0.active } }
+}

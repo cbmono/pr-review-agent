@@ -1,0 +1,202 @@
+import Foundation
+
+/// GitHub access through the `gh` CLI. The token is always fetched for the configured user and passed
+/// as `GH_TOKEN`, so switching the active gh account never changes who posts.
+public final class GhGitHub: GitHubAPI, @unchecked Sendable {
+    private static let tokenTTL: TimeInterval = 600
+    private static let apiTimeout: Duration = .seconds(60)
+    private static let tokenTimeout: Duration = .seconds(15)
+
+    private let runner: CommandRunning
+    private let ghPath: String
+    private let user: String
+    private let baseEnv: [String: String]
+    private let clock: @Sendable () -> Date
+    private let lock = NSLock()
+    private var cached: (token: String, fetchedAt: Date)?
+
+    public init(runner: CommandRunning, ghPath: String, user: String, baseEnv: [String: String], clock: @escaping @Sendable () -> Date = Date.init) {
+        self.runner = runner
+        self.ghPath = ghPath
+        self.user = user
+        self.baseEnv = baseEnv
+        self.clock = clock
+    }
+
+    public func token() async throws -> String {
+        let now = clock()
+        if let cached = lock.withLock({ cached }), now.timeIntervalSince(cached.fetchedAt) < Self.tokenTTL {
+            return cached.token
+        }
+        let result = try await runner.run(ghPath, ["auth", "token", "--user", user, "--hostname", "github.com"],
+                                          cwd: nil, environment: baseEnv, stdin: nil, timeout: Self.tokenTimeout)
+        guard result.exitCode == 0 else { throw GitHubError.auth(result.stderr) }
+        let token = result.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty else { throw GitHubError.auth("empty token for \(user)") }
+        lock.withLock { cached = (token, now) }
+        return token
+    }
+
+    public func viewerLogin() async throws -> String {
+        try await gh(["api", "user", "--jq", ".login"]).stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Pages of checks past this many stay unread, and the snapshot says so (`checksTruncated`).
+    private static let maxCheckPages = 10
+
+    public func snapshot(_ key: PRKey) async throws -> PRSnapshot {
+        let out = try await gh(["api", "graphql", "-f", "query=\(PRSnapshotParser.query)",
+                                "-f", "owner=\(key.owner)", "-f", "repo=\(key.repo)", "-F", "number=\(key.number)"])
+        var snapshot: PRSnapshot
+        do { snapshot = try PRSnapshotParser.parse(out.stdout, key: key) }
+        catch { throw GitHubError.decode("\(error)") }
+        // monorepo PRs often carry more than one page of checks; leaving out CodeRabbit needs all of them.
+        var pages = 1
+        while let cursor = snapshot.checksCursor, pages < Self.maxCheckPages {
+            let more = try await gh(["api", "graphql", "-f", "query=\(PRSnapshotParser.checksPageQuery)",
+                                     "-f", "owner=\(key.owner)", "-f", "repo=\(key.repo)", "-F", "number=\(key.number)",
+                                     "-f", "sha=\(snapshot.headSha)", "-f", "cursor=\(cursor)"])
+            let page: (checks: [Check], cursor: String?)
+            do { page = try PRSnapshotParser.parseChecksPage(more.stdout) }
+            catch { throw GitHubError.decode("\(error)") }
+            snapshot.checks = PRSnapshotParser.latestRuns(snapshot.checks + page.checks)
+            snapshot.checksCursor = page.cursor
+            snapshot.checksTruncated = page.cursor != nil
+            pages += 1
+        }
+        return snapshot
+    }
+
+    public func status(_ key: PRKey) async throws -> PRStatus {
+        let out = try await gh(["api", "graphql", "-f", "query=\(PRSnapshotParser.statusQuery)",
+                                "-f", "owner=\(key.owner)", "-f", "repo=\(key.repo)", "-F", "number=\(key.number)"])
+        do { return try PRSnapshotParser.parseStatus(out.stdout) }
+        catch { throw GitHubError.decode("\(error)") }
+    }
+
+    public func submitReview(_ key: PRKey, commitId: String, event: ReviewEvent, body: String?, comments: [ReviewComment]) async throws -> SubmittedReview {
+        var payload: [String: Any] = ["commit_id": commitId, "event": event.rawValue]
+        if let body { payload["body"] = body }
+        if !comments.isEmpty {
+            payload["comments"] = comments.map { ["path": $0.path, "line": $0.line, "side": "RIGHT", "body": $0.body] as [String: Any] }
+        }
+        let stdin = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys, .withoutEscapingSlashes])
+        let base = "repos/\(key.owner)/\(key.repo)/pulls/\(key.number)/reviews"
+        let created = try await gh(["api", "--method", "POST", base, "--input", "-"], stdin: stdin)
+        guard let id = (try? JSONSerialization.jsonObject(with: created.stdout) as? [String: Any])?["id"] as? Int64 else {
+            throw GitHubError.decode("review response has no id")
+        }
+        guard !comments.isEmpty else { return SubmittedReview(id: id, commentIds: []) }
+
+        do {
+            let listed = try await gh(["api", "--paginate", "\(base)/\(id)/comments"])
+            var remaining = try Self.decodeComments(listed.stdout)
+            var ids: [Int64] = []
+            for c in comments {
+                guard let i = remaining.firstIndex(where: { $0.path == c.path && $0.line == c.line && $0.body == c.body }) else {
+                    throw GitHubError.decode("created comment not found for \(c.path):\(c.line)")
+                }
+                ids.append(remaining.remove(at: i).id)
+            }
+            return SubmittedReview(id: id, commentIds: ids)
+        } catch {
+            throw GitHubError.partialSubmit(reviewId: id, reason: "\(error)")
+        }
+    }
+
+    public func resolveThread(nodeId: String) async throws {
+        _ = try await gh(["api", "graphql", "-f", "query=mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{id}}}",
+                          "-f", "id=\(nodeId)"])
+    }
+
+    public func commentOnPR(_ key: PRKey, body: String) async throws {
+        _ = try await gh(["api", "repos/\(key.owner)/\(key.repo)/issues/\(key.number)/comments", "-f", "body=\(body)"])
+    }
+
+    public func unresolveThread(nodeId: String) async throws {
+        _ = try await gh(["api", "graphql", "-f", "query=mutation($id:ID!){unresolveReviewThread(input:{threadId:$id}){thread{id}}}",
+                          "-f", "id=\(nodeId)"])
+    }
+
+    public func replyToThread(nodeId: String, body: String) async throws -> Int64? {
+        let out = try await gh(["api", "graphql", "-f",
+                                "query=mutation($id:ID!,$body:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$id,body:$body}){comment{pullRequestReview{databaseId}}}}",
+                                "-f", "id=\(nodeId)", "-f", "body=\(body)"])
+        let root = try? JSONSerialization.jsonObject(with: out.stdout) as? [String: Any]
+        let reply = ((root?["data"] as? [String: Any])?["addPullRequestReviewThreadReply"] as? [String: Any])?["comment"] as? [String: Any]
+        return ((reply?["pullRequestReview"] as? [String: Any])?["databaseId"] as? NSNumber)?.int64Value
+    }
+
+    public func reviewRequests(orgs: [String], viewer: String) async throws -> [ReviewRequest] {
+        guard !orgs.isEmpty else { return [] }
+        let out = try await gh(["api", "graphql", "-f", "query=\(ReviewRequestParser.query)",
+                                "-f", "q=\(ReviewRequestParser.searchQuery(orgs: orgs))"])
+        do { return try ReviewRequestParser.parse(out.stdout, viewer: viewer) }
+        catch { throw GitHubError.decode("\(error)") }
+    }
+
+    // MARK: -
+
+    private func gh(_ arguments: [String], stdin: Data? = nil) async throws -> CommandResult {
+        var env = baseEnv
+        env["GH_TOKEN"] = try await token()
+        let result = try await runner.run(ghPath, arguments, cwd: nil, environment: env, stdin: stdin, timeout: Self.apiTimeout)
+        guard result.exitCode == 0 else {
+            let lower = result.stderr.lowercased()
+            if ["401", "403", "authentication"].contains(where: lower.contains) {
+                lock.withLock { cached = nil }
+                throw GitHubError.auth(result.stderr)
+            }
+            throw GitHubError.command(result.stderr)
+        }
+        return result
+    }
+
+    private struct ListedComment: Decodable {
+        let id: Int64
+        let path: String
+        let line: Int?
+        let originalLine: Int?
+        let body: String
+
+        enum CodingKeys: String, CodingKey { case id, path, line, body, originalLine = "original_line" }
+    }
+
+    private struct Comment { let id: Int64; let path: String; let line: Int?; let body: String }
+
+    /// `gh api --paginate` prints one JSON array per page, back to back.
+    private static func decodeComments(_ data: Data) throws -> [Comment] {
+        do {
+            return try splitTopLevel(data).flatMap { chunk in
+                try JSONDecoder().decode([ListedComment].self, from: chunk)
+            }.map { Comment(id: $0.id, path: $0.path, line: $0.line ?? $0.originalLine, body: $0.body) }
+        } catch {
+            throw GitHubError.decode("review comments: \(error)")
+        }
+    }
+
+    private static func splitTopLevel(_ data: Data) -> [Data] {
+        var chunks: [Data] = []
+        var depth = 0, start = 0
+        var inString = false, escaped = false
+        for (i, byte) in data.enumerated() {
+            if inString {
+                if escaped { escaped = false }
+                else if byte == UInt8(ascii: "\\") { escaped = true }
+                else if byte == UInt8(ascii: "\"") { inString = false }
+                continue
+            }
+            switch byte {
+            case UInt8(ascii: "\""): inString = true
+            case UInt8(ascii: "["), UInt8(ascii: "{"):
+                if depth == 0 { start = i }
+                depth += 1
+            case UInt8(ascii: "]"), UInt8(ascii: "}"):
+                depth -= 1
+                if depth == 0 { chunks.append(data[start...i]) }
+            default: break
+            }
+        }
+        return chunks
+    }
+}
