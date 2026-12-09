@@ -19,6 +19,7 @@ public enum Schema {
                 try db.execute("""
                     CREATE TABLE thread_streaks(node_id TEXT PRIMARY KEY, pr_key TEXT, open_rounds INTEGER NOT NULL DEFAULT 0)
                     """)
+                for sql in v5Learnings { try db.execute(sql) }
             }
             try db.execute("PRAGMA user_version = \(version)")
         }
@@ -83,5 +84,27 @@ public enum Schema {
         "CREATE INDEX idx_threads_pr_key ON threads(pr_key)",
         "CREATE INDEX idx_claude_runs_created_at ON claude_runs(created_at)",
         "CREATE INDEX idx_events_created_at ON events(created_at)",
+    ]
+
+    /// Facts that made findings wrong (see `LearningStore`); `scope` is "owner/repo" or "*".
+    static let v5Learnings = [
+        """
+        CREATE TABLE learnings(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, scope TEXT NOT NULL, text TEXT NOT NULL, area TEXT,
+            enabled INTEGER NOT NULL DEFAULT 1, source_pr TEXT, source_thread TEXT, source_kind TEXT,
+            source_url TEXT NOT NULL, user_edited INTEGER NOT NULL DEFAULT 0, deleted INTEGER NOT NULL DEFAULT 0,
+            retired_by TEXT, created_at INTEGER, updated_at INTEGER, merges INTEGER NOT NULL DEFAULT 0)
+        """,
+        """
+        CREATE TABLE learning_sources(
+            learning_id INTEGER NOT NULL, source_kind TEXT, source_url TEXT, pr_key TEXT, detail TEXT, created_at INTEGER)
+        """,
+        """
+        CREATE TABLE learning_updates(
+            learning_id INTEGER NOT NULL, pr_key TEXT NOT NULL, action TEXT, text TEXT, reason TEXT, created_at INTEGER)
+        """,
+        "CREATE INDEX idx_learnings_scope ON learnings(scope)",
+        "CREATE INDEX idx_learning_sources_learning ON learning_sources(learning_id)",
+        "CREATE INDEX idx_learning_updates_pr ON learning_updates(pr_key)",
     ]
 }

@@ -15,6 +15,8 @@ public struct EngineDeps: Sendable {
     public var onProcessed: (@Sendable (PRKey) -> Void)?
     /// Reads the PR's Jira ticket for the Intent area; nil reviews without it.
     public var jira: JiraAPI?
+    /// Facts from past outcomes, fed to reviews; nil turns learnings off.
+    public var learnings: LearningStore?
 
     public init(
         github: GitHubAPI, slack: SlackAPI, reviewer: Reviewing, repos: RepoManaging, state: StateStore,
