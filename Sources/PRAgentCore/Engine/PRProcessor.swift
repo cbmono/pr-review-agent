@@ -8,6 +8,8 @@ struct PRProcessor: Sendable {
     /// During a Jira outage one ticket read per tick checks whether it is back.
     let jiraProbed = OSAllocatedUnfairLock(initialState: false)
     static let maxTicketTries = 3
+    /// Outcomes to learn from, by PR, run once the PR's step is done.
+    let learnQueue = OSAllocatedUnfairLock(initialState: [PRKey: [LearnInput]]())
     /// Shared with the engine's other paths, so two PRs of one post approved in parallel react once.
     private let reactions: ReactionGuard
     private let reactionFailures = OSAllocatedUnfairLock(initialState: [ReactionFailure]())
@@ -54,14 +56,29 @@ struct PRProcessor: Sendable {
             let kind: ReadFailure? = candidate == nil ? nil : Self.isUnreadable(error) ? .unreadable : .transient
             return Outcome(errors: [failed(key, error)], readFailure: kind)
         }
+        let outcome: Outcome
         do {
             try await handle(key, snapshot, candidate: candidate, viewer: viewer, config: config)
-            return Outcome()
+            outcome = Outcome()
         } catch is CancellationError {
             return Outcome()
         } catch {
-            return Outcome(errors: [failed(key, error)])
+            outcome = Outcome(errors: [failed(key, error)])
         }
+        await learnQueued(key, config: config)
+        return outcome
+    }
+
+    func queueLearning(_ inputs: [LearnInput], _ key: PRKey) {
+        guard !inputs.isEmpty, LearningRecorder(deps: deps).isOn else { return }
+        learnQueue.withLock { $0[key, default: []] += inputs }
+    }
+
+    private func learnQueued(_ key: PRKey, config: AgentConfig) async {
+        let inputs = learnQueue.withLock { $0.removeValue(forKey: key) ?? [] }
+        guard !inputs.isEmpty else { return }
+        let made = await LearningRecorder(deps: deps).record(inputs, config: config)
+        runs.withLock { $0 += made }
     }
 
     private func failed(_ key: PRKey, _ error: Error) -> String {
@@ -612,6 +629,7 @@ struct PRProcessor: Sendable {
 
     /// Logs what the double-check dropped. A usage limit or expired login of a failed check still pauses runs.
     func noteCheck(_ check: VerifyCheck, refuted: [RefutedFinding], _ key: PRKey) {
+        queueLearning(refuted.map { LearningRecorder.refuted($0, key) }, key)
         for r in refuted {
             deps.log?.info("\(key.id) dropped refuted finding \(r.finding.path):\(r.finding.line): \(r.reason)")
         }

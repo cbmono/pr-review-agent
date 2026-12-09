@@ -218,6 +218,12 @@ extension PRProcessor {
             if held.contains(thread.nodeId) { continue }
             try await deps.writer.resolve(key, threadNodeId: thread.nodeId, mode: mode)
             try markResolved(thread, resolution)
+            if resolution == .reasoningAccepted {
+                let said = (replies[thread.nodeId] ?? []).map { "\($0.author): \($0.body)" }.joined(separator: "\n")
+                queueLearning([LearningRecorder.thread(
+                    thread, key, area: try thread.findingId.flatMap(deps.history.findingCategory),
+                    evidence: "\(said)\nThe reviewer accepted this: \(judgement?.reason ?? "")", kind: .reasoningAccepted)], key)
+            }
         }
         if let disputed { return (.replyNotConvincing, disputed) }
         if let deferred { return (.fixDeferred, deferred) }

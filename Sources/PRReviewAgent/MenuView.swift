@@ -387,6 +387,7 @@ extension RowAction {
         case .open: "Open"
         case .approveNow: "Approve now"
         case .settle: "Settle"
+        case .authorRight: "Author is right"
         case .retry: "Retry"
         case .reReview: "Re-review"
         case .handsOff: "Hands off"

@@ -29,6 +29,8 @@ struct EngineHarness: Sendable {
     let slack: FakeSlack
     let reviewer: FakeReviewer
     let jira: FakeJira
+    let learner: FakeLearner
+    let learnings: LearningStore
     let repos: FakeRepoManager
     let notifier: FakeNotifier
     let db: Database
@@ -47,7 +49,8 @@ struct EngineHarness: Sendable {
     }
 
     /// Defaults: live mode, allowlist [alice], one channel "C1".
-    static func make(config: AgentConfig? = nil) throws -> EngineHarness {
+    /// `learning` wires the learnings store and a fake learner; off, no learning run ever starts.
+    static func make(config: AgentConfig? = nil, learning: Bool = false) throws -> EngineHarness {
         let (db, state, history) = try TestDB.make()
         let github = FakeGitHub()
         let slack = FakeSlack()
@@ -65,6 +68,12 @@ struct EngineHarness: Sendable {
         let processed = Processed()
         deps.onProcessed = { processed.append($0) }
         deps.jira = jira
+        let learner = FakeLearner()
+        let learnings = LearningStore(db: db, clock: now)
+        if learning {
+            deps.learner = learner
+            deps.learnings = learnings
+        }
         var defaults = AgentConfig()
         defaults.mode = .live
         defaults.allowlist = [alice]
@@ -72,7 +81,8 @@ struct EngineHarness: Sendable {
         defaults.orgs = ["acme"]
         defaults.github.user = "octo-reviewer"
         return EngineHarness(
-            github: github, slack: slack, reviewer: reviewer, jira: jira, repos: repos, notifier: notifier, db: db,
+            github: github, slack: slack, reviewer: reviewer, jira: jira, learner: learner, learnings: learnings, repos: repos,
+            notifier: notifier, db: db,
             state: state, history: history, engine: TickEngine(deps: deps), deps: deps, logURL: logURL,
             processed: processed, config: config ?? defaults, clock: clock)
     }

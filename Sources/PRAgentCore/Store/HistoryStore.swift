@@ -7,6 +7,8 @@ public struct HistoryStore: Sendable {
         case replyJudge = "reply-judge"
         /// The double-check of a run's blocking findings.
         case verify
+        /// A learning run after a finding proved wrong.
+        case learn
     }
 
     public enum EventKind: String, Sendable {

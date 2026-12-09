@@ -57,6 +57,38 @@ extension TickEngine {
         }
     }
 
+    /// "Author is right": settles the thread like Settle, then learns from it (best effort, after the PR is released).
+    /// Only for a thread whose finding the author disputes, not a deferred fix the author agreed to.
+    public func authorRightAndResume(_ key: PRKey, config: AgentConfig) async throws {
+        var input: LearnInput?
+        try await exclusive(key) {
+            var record = try self.existing(key)
+            let allowed: Set<EscalationReason> = [.replyNotConvincing, .closedUnfixed, .stuckThread]
+            guard record.state == .escalated, let reason = record.escalation, allowed.contains(reason),
+                  let node = record.escalatedThreadId
+            else { throw ManualActionError.notAllowed("PR is not waiting on a disputed thread") }
+            try await self.deps.writer.resolve(key, threadNodeId: node, mode: config.mode)
+            if var thread = try self.deps.state.threads(for: key).first(where: { $0.nodeId == node }) {
+                thread.status = .resolved
+                thread.resolution = .authorRight
+                thread.resolvedAt = self.deps.clock()
+                try self.deps.state.saveThread(thread)
+                let said = (try? await self.deps.github.snapshot(key))?.threads.first { $0.nodeId == node }?.comments
+                    .map { "\($0.author): \($0.body)" }.joined(separator: "\n") ?? ""
+                input = LearningRecorder.thread(
+                    thread, key, area: try thread.findingId.flatMap(self.deps.history.findingCategory),
+                    evidence: "The user ruled the author right.\n\(said)", kind: .authorRight)
+            }
+            record.state = .changesRequested
+            record.escalation = nil
+            record.escalatedThreadId = nil
+            try self.deps.state.save(record)
+            try self.markReleased(key)
+            try self.audit(key, "author_right")
+        }
+        if let input { await LearningRecorder(deps: deps).record([input], config: config) }
+    }
+
     /// For a PR escalated after repeated Claude failures: clears the count and resumes where it was.
     public func retry(_ key: PRKey) async throws {
         try await exclusive(key) {

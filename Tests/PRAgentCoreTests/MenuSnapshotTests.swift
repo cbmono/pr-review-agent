@@ -141,7 +141,7 @@ struct MenuSnapshotTests {
         ], threads: [key(5): 1])
         #expect(rows(s, .reviewByHand)[0].actions == [.open, .approveNow, .reReview, .handsOff])
         let needs = rows(s, .needsYou)
-        #expect(needs[0].actions == [.open, .settle, .approveNow, .reReview, .handsOff])
+        #expect(needs[0].actions == [.open, .settle, .authorRight, .approveNow, .reReview, .handsOff])
         #expect(needs[1].actions == [.open, .retry, .reReview, .handsOff])
         #expect(needs[2].actions == [.open, .reReview, .handsOff])
         #expect(rows(s, .blocking)[0].actions == [.open, .approveNow, .reReview, .handsOff])

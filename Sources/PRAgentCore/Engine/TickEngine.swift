@@ -17,6 +17,8 @@ public struct EngineDeps: Sendable {
     public var jira: JiraAPI?
     /// Facts from past outcomes, fed to reviews; nil turns learnings off.
     public var learnings: LearningStore?
+    /// Runs the learning run; nil turns learning off.
+    public var learner: LearnRunning?
 
     public init(
         github: GitHubAPI, slack: SlackAPI, reviewer: Reviewing, repos: RepoManaging, state: StateStore,

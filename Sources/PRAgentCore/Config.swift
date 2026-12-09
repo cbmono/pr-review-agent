@@ -118,6 +118,9 @@ public struct AgentConfig: Codable, Equatable, Sendable {
     /// Slack search, reactions and name lookups: no judgement, so a small model does them.
     public var searchModel: String = "claude-haiku-5-5"
     public var searchEffort: String = "low"
+    /// The learning run: turns a finding that proved wrong into a fact for later reviews.
+    public var learnModel: String = "claude-haiku-5-5"
+    public var learnEffort: String = "low"
     public var notifications: Bool = true
     public var openAtLogin: Bool = true
     public var autoApprove = AutoApproveConfig()
@@ -138,6 +141,7 @@ public struct AgentConfig: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case mode, tickMinutes, allowlist, orgs, github, slack, tools, limits
         case reviewAreas, model, effort, searchModel, searchEffort, notifications, openAtLogin, autoApprove, botLogins
+        case learnModel, learnEffort
         /// Read only: configs saved before review areas listed the categories that blocked.
         case blockingCategories
     }
@@ -160,6 +164,8 @@ public struct AgentConfig: Codable, Equatable, Sendable {
         try c.encode(effort, forKey: .effort)
         try c.encode(searchModel, forKey: .searchModel)
         try c.encode(searchEffort, forKey: .searchEffort)
+        try c.encode(learnModel, forKey: .learnModel)
+        try c.encode(learnEffort, forKey: .learnEffort)
         try c.encode(notifications, forKey: .notifications)
         try c.encode(openAtLogin, forKey: .openAtLogin)
         try c.encode(autoApprove, forKey: .autoApprove)
@@ -188,6 +194,8 @@ public struct AgentConfig: Codable, Equatable, Sendable {
         effort = try c.decodeIfPresent(String.self, forKey: .effort) ?? def.effort
         searchModel = try c.decodeIfPresent(String.self, forKey: .searchModel) ?? def.searchModel
         searchEffort = try c.decodeIfPresent(String.self, forKey: .searchEffort) ?? def.searchEffort
+        learnModel = try c.decodeIfPresent(String.self, forKey: .learnModel) ?? def.learnModel
+        learnEffort = try c.decodeIfPresent(String.self, forKey: .learnEffort) ?? def.learnEffort
         notifications = try c.decodeIfPresent(Bool.self, forKey: .notifications) ?? def.notifications
         openAtLogin = try c.decodeIfPresent(Bool.self, forKey: .openAtLogin) ?? def.openAtLogin
         autoApprove = try c.decodeIfPresent(AutoApproveConfig.self, forKey: .autoApprove) ?? def.autoApprove

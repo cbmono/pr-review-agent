@@ -319,7 +319,7 @@ public struct Analytics: Sendable {
             s.total += 1
             switch row.string("resolution").flatMap(Resolution.init(rawValue:)) {
             case .fixed: s.fixed += 1
-            case .reasoningAccepted: s.accepted += 1; s.conceded += 1
+            case .reasoningAccepted, .authorRight: s.accepted += 1; s.conceded += 1
             case .authorResolved: s.accepted += 1; s.authorResolved += 1
             case .settledByUser: s.accepted += 1; s.settledByUser += 1
             case .deferred: s.accepted += 1; s.deferred += 1

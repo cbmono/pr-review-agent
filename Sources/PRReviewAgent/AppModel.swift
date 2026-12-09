@@ -40,6 +40,7 @@ final class AppModel {
     @ObservationIgnored private var engine: TickEngine?
     @ObservationIgnored private var state: StateStore?
     @ObservationIgnored private var history: HistoryStore?
+    @ObservationIgnored private(set) var learnings: LearningStore?
     @ObservationIgnored private var gate = WorkGate()
     @ObservationIgnored private var timer: Task<Void, Never>?
     // From the last unpaused tick; the menu needs them between ticks.
@@ -76,6 +77,7 @@ final class AppModel {
             try Schema.migrate(db)
             let state = StateStore(db: db)
             let history = HistoryStore(db: db)
+            learnings = LearningStore(db: db)
             engine = TickEngine(deps: makeDeps(state: state, history: history))
             self.state = state
             self.history = history
@@ -308,6 +310,8 @@ final class AppModel {
                     try await engine.approveNow(key, sha: preview.headSha, config: config)
                 case .settle:
                     try await engine.settleAndResume(key, config: config)
+                case .authorRight:
+                    try await engine.authorRightAndResume(key, config: config)
                 case .retry:
                     try await engine.retry(key)
                 case .reReview:
@@ -489,6 +493,8 @@ final class AppModel {
             writer: writer, notifier: notifier, log: log, clock: clock)
         deps.onProcessed = { [reportActivity] in reportActivity.yield(.processed($0)) }
         deps.jira = ClaudeJira(claude: claude, model: config.searchModel, effort: config.searchEffort)
+        deps.learnings = learnings
+        deps.learner = ClaudeLearner(claude: claude, model: config.learnModel, effort: config.learnEffort)
         return deps
     }
 

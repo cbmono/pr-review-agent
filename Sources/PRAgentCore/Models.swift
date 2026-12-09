@@ -142,6 +142,8 @@ public enum Resolution: String, Codable, Sendable {
     case deferred
     /// A non-blocking suggestion: settled from the start, never judged or counted as open.
     case suggestion
+    /// The user ruled the author right ("Author is right"): settled, and a learning run starts.
+    case authorRight = "author_right"
 }
 
 public struct Finding: Equatable, Codable, Sendable {
