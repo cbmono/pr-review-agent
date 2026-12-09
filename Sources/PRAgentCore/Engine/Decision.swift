@@ -26,6 +26,8 @@ public enum Decision: Equatable, Sendable {
     case followUp(FollowUpTrigger)
     case approve
     case wait
+    /// A stuck thread got an author reply (`byCommits` false) or the head moved: check whether to resume.
+    case releaseStuck(byCommits: Bool)
 }
 
 public struct DecisionInput: Sendable {
@@ -75,6 +77,10 @@ public func decide(_ i: DecisionInput) -> Decision {
     }
     if !record.isAddedByHand, Discovery.isAutoApprove(poster: record.author, config: i.config), record.state != .approved,
        !reReviewPending { return .autoApprove }
+    if record.state == .escalated, record.escalation == .stuckThread, let node = record.escalatedThreadId {
+        if !freshReplies(i.threads.filter { $0.nodeId == node }, i).isEmpty { return .releaseStuck(byCommits: false) }
+        return record.reviewedSha == snap.headSha ? .ignore : .releaseStuck(byCommits: true)
+    }
     if record.state == .escalated || record.state == .approved { return .ignore }
     if record.state == .changesRequested,
        snap.reviews.contains(where: {

@@ -67,6 +67,25 @@ struct DecisionTests {
         #expect(decide(record: record, snapshot: fresh, own: [6], reopenedAt: reopened) == .escalate(.reviewDismissed))
     }
 
+    private func stuck(reviewedSha: String = "h1") -> PRRecord {
+        var r = PRRecord.fixture(author: "U1", state: .escalated, reviewedSha: reviewedSha)
+        r.escalation = .stuckThread
+        r.escalatedThreadId = "T1"
+        r.lastSeenCommentId = 5
+        return r
+    }
+
+    @Test func test_decide_stuck_authorReply_releases() {
+        let snap = PRSnapshot.fixture(threads: [thread("T1", comments: [comment(1, "octo-reviewer"), comment(9, "alice")])])
+        #expect(decide(record: stuck(), threads: [agentThread("T1")], snapshot: snap) == .releaseStuck(byCommits: false))
+    }
+
+    @Test func test_decide_stuck_newHead_checksCommits_elseIgnored() {
+        let snap = PRSnapshot.fixture(threads: [thread("T1", comments: [comment(1, "octo-reviewer"), comment(4, "alice")])])
+        #expect(decide(record: stuck(reviewedSha: "h0"), threads: [agentThread("T1")], snapshot: snap) == .releaseStuck(byCommits: true))
+        #expect(decide(record: stuck(), threads: [agentThread("T1")], snapshot: snap) == .ignore)
+    }
+
     @Test func test_decide_merged_closes() {
         #expect(decide(snapshot: .fixture(lifecycle: .merged)) == .close(merged: true))
         #expect(decide(snapshot: .fixture(lifecycle: .closed)) == .close(merged: false))

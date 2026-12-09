@@ -102,6 +102,8 @@ extension TickEngine {
             try PRProcessor(deps: self.deps, reactions: self.reactions).adoptViewerThreads(key, snapshot, viewer: viewer)
             try self.reopen(record, actor: .user)
             try self.deps.state.setCursor(Cursor.ticket(key), nil)
+            try self.deps.state.setCursor(Cursor.ticketTries(key), nil)
+            try self.deps.state.clearOpenStreaks(key)
         }
     }
 

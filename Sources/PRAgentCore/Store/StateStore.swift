@@ -88,6 +88,21 @@ public struct StateStore: Sendable {
             }
     }
 
+    /// Commit rounds the thread has stayed open since the author last answered in it.
+    public func openStreak(_ nodeId: String) throws -> Int {
+        try db.query("SELECT open_rounds FROM thread_streaks WHERE node_id = ?", [.text(nodeId)]).first?.int("open_rounds").map(Int.init) ?? 0
+    }
+
+    public func setOpenStreak(_ nodeId: String, key: PRKey, _ n: Int) throws {
+        try db.execute(
+            "INSERT OR REPLACE INTO thread_streaks(node_id, pr_key, open_rounds) VALUES(?, ?, ?)",
+            [.text(nodeId), .text(key.id), .int(Int64(n))])
+    }
+
+    public func clearOpenStreaks(_ key: PRKey) throws {
+        try db.execute("DELETE FROM thread_streaks WHERE pr_key = ?", [.text(key.id)])
+    }
+
     public func saveThread(_ t: ThreadRecord) throws {
         try db.execute(
             """

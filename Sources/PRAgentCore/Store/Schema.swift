@@ -1,7 +1,7 @@
 import Foundation
 
 public enum Schema {
-    public static let version = 4
+    public static let version = 5
 
     public static func migrate(_ db: Database) throws {
         let current = try db.userVersion()
@@ -13,6 +13,12 @@ public enum Schema {
             // Its own table: saveThread replaces whole rows, which would reset a column on threads.
             if current < 4 {
                 try db.execute("CREATE TABLE suggestions_acted(node_id TEXT PRIMARY KEY, pr_key TEXT, acted_at INTEGER)")
+            }
+            if current < 5 {
+                // Commit rounds a thread stayed open after the author answered in it; see `stuckThread`.
+                try db.execute("""
+                    CREATE TABLE thread_streaks(node_id TEXT PRIMARY KEY, pr_key TEXT, open_rounds INTEGER NOT NULL DEFAULT 0)
+                    """)
             }
             try db.execute("PRAGMA user_version = \(version)")
         }

@@ -147,6 +147,51 @@ struct FollowUpTests {
         #expect(try h.state.threads(for: key).map(\.status) == [.open])
     }
 
+    /// Three commit rounds leave T1001 open; `replied` adds an author reply before them.
+    private func stuckRounds(replied: Bool, replyOnlyRounds: Int = 0) async throws -> EngineHarness {
+        let h = try await blocked([f1])
+        if replied {
+            try reply(h, on: "T1001", id: 9_000, "Waiting on the RFC before I change this.")
+            h.reviewer.followUps = [judged([("T1001", .open)])]
+            _ = await h.tick()
+        }
+        for (i, head) in ["h2", "h3", "h4"].enumerated() {
+            if i == 1 {
+                for n in 0..<replyOnlyRounds {
+                    try reply(h, on: "T1001", id: 9_100 + Int64(n), "Any news?")
+                    h.reviewer.followUps = [judged([("T1001", .open)])]
+                    h.advance(300)
+                    _ = await h.tick()
+                }
+            }
+            push(h, head)
+            h.reviewer.followUps = [judged([("T1001", .open)])]
+            h.advance(300)
+            _ = await h.tick()
+        }
+        return h
+    }
+
+    @Test func test_stuck_threeCommitRoundsAfterAuthorReply_escalates() async throws {
+        let h = try await stuckRounds(replied: true)
+        let r = try #require(try h.state.record(key))
+        #expect(r.state == .escalated)
+        #expect(r.escalation == .stuckThread)
+        #expect(r.escalatedThreadId == "T1001")
+        #expect(r.reviewedSha == "h4")
+        #expect(h.notifier.sent.map(\.id) == ["stuck_thread:T1001"])
+    }
+
+    @Test func test_stuck_needsPriorAuthorReply() async throws {
+        let h = try await stuckRounds(replied: false)
+        #expect(try h.state.record(key)?.state == .changesRequested)
+    }
+
+    @Test func test_stuck_authorReplyResetsCount() async throws {
+        let h = try await stuckRounds(replied: true, replyOnlyRounds: 1)
+        #expect(try h.state.record(key)?.state == .changesRequested)
+    }
+
     @Test func test_fixIntroducesNewBug_postsNewReview_staysBlocked() async throws {
         let h = try await blocked([f1])
         push(h)

@@ -109,14 +109,22 @@ struct PRProcessor: Sendable {
         let ci = ciState(snapshot, now: now, headSeenAt: try headSeenAt(key, sha: snapshot.headSha, now: now))
         try deps.state.setCursor(Cursor.ci(key), CINote(ci, snapshot).encoded)
         let threads = try deps.state.threads(for: key)
-        let decision = decide(DecisionInput(
-            record: record, threads: threads, snapshot: snapshot,
-            ownReviewIds: try deps.state.ownReviewIds(key), viewer: viewer, config: config, ci: ci,
-            reopenedAt: try deps.state.reopenedAt(key), judgedReplies: try judgedReplies(key, threads)))
+        let input = { (record: PRRecord) in
+            DecisionInput(
+                record: record, threads: threads, snapshot: snapshot,
+                ownReviewIds: try self.deps.state.ownReviewIds(key), viewer: viewer, config: config, ci: ci,
+                reopenedAt: try self.deps.state.reopenedAt(key), judgedReplies: try self.judgedReplies(key, threads))
+        }
+        var decision = decide(try input(record))
         if let label = decision.logLabel { deps.log?.info("\(key.id) \(label)") }
+        if case .releaseStuck(let byCommits) = decision {
+            guard try await releaseStuck(&record, byCommits: byCommits, snapshot, config: config) else { return }
+            decision = decide(try input(record))
+            if let label = decision.logLabel { deps.log?.info("\(key.id) \(label)") }
+        }
 
         switch decision {
-        case .ignore:
+        case .ignore, .releaseStuck:
             return
         case .wait:
             // Comments settled, CI not green: tell the author, also when CI turned red after the comments settled.
@@ -442,6 +450,42 @@ struct PRProcessor: Sendable {
             body: Self.copy(reason, diffLines: record.diffLines), url: url), key: key)
     }
 
+    /// Sends a stuck PR back to changes requested when the author answered in the thread, or when new commits touch
+    /// its file; the latter leaves the thread one open round from stuck again. False when it stays escalated.
+    private func releaseStuck(_ record: inout PRRecord, byCommits: Bool, _ snapshot: PRSnapshot, config: AgentConfig) async throws -> Bool {
+        let key = record.key
+        guard let node = record.escalatedThreadId,
+              let thread = try deps.state.threads(for: key).first(where: { $0.nodeId == node })
+        else { return false }
+        if byCommits {
+            let checked = Cursor.stuckChecked(key)
+            guard try deps.state.cursor(checked) != snapshot.headSha else { return false }
+            try deps.state.setCursor(checked, snapshot.headSha)
+            if let from = record.reviewedSha, try await !touches(key, thread.path, from: from, snapshot) { return false }
+            try deps.state.setOpenStreak(node, key: key, max(config.limits.stuckRounds - 1, 0))
+        }
+        record.state = .changesRequested
+        record.escalation = nil
+        record.escalatedThreadId = nil
+        try deps.state.save(record)
+        try deps.state.setCursor(Cursor.stuckChecked(key), nil)
+        deps.log?.info("\(key.id) stuck thread released by \(byCommits ? "commits" : "a reply")")
+        return true
+    }
+
+    /// Whether `from..head` changes `path`; true when the diff cannot be read, so the thread is looked at again.
+    private func touches(_ key: PRKey, _ path: String, from: String, _ snapshot: PRSnapshot) async throws -> Bool {
+        do {
+            let worktree = try await deps.repos.prepare(key, headSha: snapshot.headSha, baseRef: snapshot.baseRef)
+            await deps.repos.release(worktree)
+            let diff = try await deps.repos.diff(key, from: from, to: snapshot.headSha, threeDot: false)
+            return DiffParser.parse(diff).contains { $0.path == path }
+        } catch {
+            deps.log?.error("\(key.id) stuck thread: diff not read, releasing: \(error)")
+            return true
+        }
+    }
+
     /// Once per PR and reason; a thread decision once per thread, so a later one on another thread notifies too.
     private static func notificationId(_ reason: EscalationReason, _ record: PRRecord) -> String {
         guard reason.isAboutThread, let node = record.escalatedThreadId else { return reason.rawValue }
@@ -456,6 +500,7 @@ struct PRProcessor: Sendable {
         case .replyNotConvincing: "reply not convincing"
         case .fixDeferred: "fix moved to a later PR"
         case .closedUnfixed: "closed without a fix"
+        case .stuckThread: "thread waiting on something outside the PR"
         }
     }
 
@@ -719,6 +764,7 @@ private extension Decision {
         case .review: "review"
         case .followUp: "followUp"
         case .approve: "approve"
+        case .releaseStuck(let byCommits): byCommits ? "stuck thread: new commits" : "stuck thread: author replied"
         }
     }
 }

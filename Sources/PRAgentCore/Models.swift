@@ -46,9 +46,14 @@ public enum EscalationReason: String, Codable, Sendable {
     case fixDeferred = "fix_deferred"
     /// The author closed a thread the agent had already reopened, and the code still has the problem.
     case closedUnfixed = "closed_unfixed"
+    /// A thread the author answered stayed open through `Limits.stuckRounds` commit rounds: it likely waits on
+    /// something outside the PR (a ticket, an RFC, another team).
+    case stuckThread = "stuck_thread"
 
     /// Raised on one thread, which the user settles.
-    public var isAboutThread: Bool { self == .replyNotConvincing || self == .fixDeferred || self == .closedUnfixed }
+    public var isAboutThread: Bool {
+        self == .replyNotConvincing || self == .fixDeferred || self == .closedUnfixed || self == .stuckThread
+    }
 }
 
 public enum Mode: String, Codable, Sendable {

@@ -62,18 +62,22 @@ public struct ToolPaths: Codable, Equatable, Sendable {
 public struct Limits: Codable, Equatable, Sendable {
     public var parallelRuns: Int
     public var maxDiffLines: Int
+    /// Commit rounds a thread may stay open after the author answered in it before it goes to the user.
+    public var stuckRounds: Int
 
-    public init(parallelRuns: Int = 3, maxDiffLines: Int = 3000) {
+    public init(parallelRuns: Int = 3, maxDiffLines: Int = 3000, stuckRounds: Int = 3) {
         self.parallelRuns = parallelRuns
         self.maxDiffLines = maxDiffLines
+        self.stuckRounds = stuckRounds
     }
 
-    private enum CodingKeys: String, CodingKey { case parallelRuns, maxDiffLines }
+    private enum CodingKeys: String, CodingKey { case parallelRuns, maxDiffLines, stuckRounds }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         let def = Limits()
         parallelRuns = try c.decodeIfPresent(Int.self, forKey: .parallelRuns) ?? def.parallelRuns
         maxDiffLines = try c.decodeIfPresent(Int.self, forKey: .maxDiffLines) ?? def.maxDiffLines
+        stuckRounds = try c.decodeIfPresent(Int.self, forKey: .stuckRounds) ?? def.stuckRounds
     }
 }
 

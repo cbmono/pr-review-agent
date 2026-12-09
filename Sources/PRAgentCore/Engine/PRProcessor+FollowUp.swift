@@ -103,6 +103,8 @@ extension PRProcessor {
                 return false
             }
             let findings = notRaised(commentable(outcome.newFindings, key, in: diff), key, threads: open + resolved, config: config)
+            let stuck = try await countOpenRounds(
+                key, open, outcome, closed: closed, replies: replies, held: held, newCommits: newCommits, snapshot, config: config)
             // A held thread is judged again with the diff next pass; reply-only, `fixed` would be impossible.
             if held.isEmpty { record.reviewedSha = snapshot.headSha }
             let seen = replies.values.joined().map(\.id) + asked.flatMap(\.newReplies).map(\.id)
@@ -111,6 +113,11 @@ extension PRProcessor {
                 try deps.state.save(record)
             } else {
                 try await postFindings(&record, snapshot.headSha, findings, runId: runId, config: config)
+            }
+            if let stuck {
+                record.escalatedThreadId = stuck
+                try await escalate(&record, .stuckThread, config: config)
+                return false
             }
             return true
         } catch {
@@ -213,6 +220,33 @@ extension PRProcessor {
         if let disputed { return (.replyNotConvincing, disputed) }
         if let deferred { return (.fixDeferred, deferred) }
         return unfixed.map { (.closedUnfixed, $0) }
+    }
+
+    /// Counts the commit rounds each open thread stays open after its author answered in it; an answer resets the
+    /// count. A thread fixed one commit at a time without a word never counts. Returns the first thread at the limit.
+    private func countOpenRounds(
+        _ key: PRKey, _ open: [ThreadRecord], _ outcome: FollowUpOutcome, closed: Set<String>,
+        replies: [String: [CommentInfo]], held: Set<String>, newCommits: Bool, _ snapshot: PRSnapshot, config: AgentConfig
+    ) async throws -> String? {
+        let verdicts = Dictionary(outcome.judgements.map { ($0.nodeId, $0.verdict) }, uniquingKeysWith: { a, _ in a })
+        let live = Dictionary(snapshot.threads.map { ($0.nodeId, $0) }, uniquingKeysWith: { a, _ in a })
+        let viewer = try await deps.github.viewerLogin()
+        var stuck: String?
+        for thread in open where !closed.contains(thread.nodeId) {
+            if replies[thread.nodeId]?.isEmpty == false || held.contains(thread.nodeId) {
+                try deps.state.setOpenStreak(thread.nodeId, key: key, 0)
+                continue
+            }
+            guard newCommits, (verdicts[thread.nodeId] ?? .open) == .open else { continue }
+            let answered = live[thread.nodeId]?.comments.contains {
+                $0.author.caseInsensitiveCompare(viewer) != .orderedSame && !config.isBot($0.author)
+            } ?? false
+            guard answered else { continue }
+            let rounds = try deps.state.openStreak(thread.nodeId) + 1
+            try deps.state.setOpenStreak(thread.nodeId, key: key, rounds)
+            if rounds >= config.limits.stuckRounds, stuck == nil { stuck = thread.nodeId }
+        }
+        return stuck
     }
 
     /// Open threads that got a comment from someone else after `seen`, the newest comment the run was shown.
