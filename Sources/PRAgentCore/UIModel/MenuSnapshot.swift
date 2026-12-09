@@ -42,13 +42,27 @@ public struct MenuSnapshot: Equatable, Sendable {
     /// PRs that need the user (Needs you and Review by hand), whatever the icon shows.
     public var attention = 0
     public var usageLimited = false
+    public var jiraDown: JiraOutage?
+}
+
+/// Jira unreachable since `since`; `missed` reviews ran without their ticket.
+public struct JiraOutage: Equatable, Sendable {
+    public var since: Date
+    public var missed: Int
+    public init(since: Date, missed: Int) { self.since = since; self.missed = missed }
+
+    public static func current(_ state: StateStore) throws -> JiraOutage? {
+        guard let since = try state.cursor(Cursor.jiraDownSince).flatMap({ TimeInterval($0) }) else { return nil }
+        return JiraOutage(since: Date(timeIntervalSince1970: since), missed: try state.cursor(Cursor.jiraMissed).flatMap { Int($0) } ?? 0)
+    }
 }
 
 public enum MenuSnapshotBuilder {
     public static func build(
         records: [PRRecord], openThreads: [PRKey: Int], reviewing: [ActiveReview],
         lastTick: (finishedAt: Date?, error: String?)?, paused: Bool, usageLimitedUntil: Date?, mode: Mode,
-        autoApproveOn: Bool, slackConnected: Bool?, now: Date, queued: [PRKey] = [], ci: [PRKey: CINote] = [:]
+        autoApproveOn: Bool, slackConnected: Bool?, now: Date, queued: [PRKey] = [], ci: [PRKey: CINote] = [:],
+        jiraDown: JiraOutage? = nil
     ) -> MenuSnapshot {
         let dryRun = mode == .dryRun
         let underReview = Set(reviewing.map(\.key))
@@ -87,6 +101,7 @@ public enum MenuSnapshotBuilder {
             mode: mode, autoApproveOn: autoApproveOn, slackConnected: slackConnected)
         snapshot.attention = attention
         snapshot.usageLimited = usageLimitedUntil.map { now < $0 } ?? false
+        snapshot.jiraDown = jiraDown
         return snapshot
     }
 

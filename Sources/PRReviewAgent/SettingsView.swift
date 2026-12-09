@@ -301,6 +301,7 @@ struct SettingsView: View {
                 line("GitHub", report.gh)
                 line("Claude", report.claude)
                 line("Slack", report.slack)
+                line("Jira", report.jira)
             }
         } header: {
             Text("Health")

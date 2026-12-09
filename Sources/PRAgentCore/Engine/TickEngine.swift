@@ -328,6 +328,12 @@ enum Cursor {
     static func ciWaitSaid(_ key: PRKey) -> String { "ci_wait_said:\(key.id)" }
     /// `<ticket key>|<text>` read for the PR; empty text when the ticket could not be read.
     static func ticket(_ key: PRKey) -> String { "jira:\(key.id)" }
+    /// Failed reads of a ticket for kind `other`; the failure is cached at `PRProcessor.maxTicketTries`.
+    static func ticketTries(_ key: PRKey) -> String { "jira_tries:\(key.id)" }
+    /// Epoch seconds since Jira has had no tool (connector missing or signed out); absent when Jira works.
+    static let jiraDownSince = "jira_down_since"
+    /// Reviews run without their ticket since `jiraDownSince`.
+    static let jiraMissed = "jira_missed"
     /// Epoch seconds of the last manual release (Settle and resume, Retry); escalation dedupe restarts there.
     static func released(_ key: PRKey) -> String { "released:\(key.id)" }
     /// Epoch seconds of a re-review reopen; the re-review is pending until the agent approves after it.

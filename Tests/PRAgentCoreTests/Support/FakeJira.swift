@@ -3,10 +3,11 @@ import Foundation
 
 final class FakeJira: JiraAPI, @unchecked Sendable {
     private let lock = NSLock()
-    private var _issues: [String: Result<String, ClaudeError>] = [:]
+    private var _issues: [String: Result<String, Error>] = [:]
+    private var _ping: Result<Void, Error> = .success(())
     private var _calls: [String] = []
 
-    var issues: [String: Result<String, ClaudeError>] {
+    var issues: [String: Result<String, Error>] {
         get { lock.withLock { _issues } }
         set { lock.withLock { _issues = newValue } }
     }
@@ -15,8 +16,15 @@ final class FakeJira: JiraAPI, @unchecked Sendable {
     func issue(_ key: String) async throws -> String {
         let next = lock.withLock {
             _calls.append(key)
-            return _issues[key] ?? .failure(.failed("FakeJira: no issue \(key)"))
+            return _issues[key] ?? .failure(JiraReadError(kind: .other, message: "FakeJira: no issue \(key)"))
         }
         return try next.get()
     }
+
+    var pingResult: Result<Void, Error> {
+        get { lock.withLock { _ping } }
+        set { lock.withLock { _ping = newValue } }
+    }
+
+    func ping() async throws { try pingResult.get() }
 }

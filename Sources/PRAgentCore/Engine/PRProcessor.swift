@@ -5,6 +5,9 @@ import os
 struct PRProcessor: Sendable {
     let deps: EngineDeps
     let runs = OSAllocatedUnfairLock(initialState: 0)
+    /// During a Jira outage one ticket read per tick checks whether it is back.
+    let jiraProbed = OSAllocatedUnfairLock(initialState: false)
+    static let maxTicketTries = 3
     /// Shared with the engine's other paths, so two PRs of one post approved in parallel react once.
     private let reactions: ReactionGuard
     private let reactionFailures = OSAllocatedUnfairLock(initialState: [ReactionFailure]())
@@ -582,7 +585,9 @@ struct PRProcessor: Sendable {
     }
 
     /// The PR's Jira ticket text, read once per ticket key and cached; nil without a ticket or when it cannot be read.
-    /// A ticket that cannot be read is not asked again until Re-review or a new key; an outage is retried next run.
+    /// A missing or hidden ticket is cached as unreadable until Re-review or a new key; other failures after
+    /// `maxTicketTries`. A Jira outage (no tool) is never cached: one read per tick checks for its end, and the
+    /// reviews that run without their ticket meanwhile are counted for the menu.
     func ticket(_ key: PRKey, _ snapshot: PRSnapshot) async -> String? {
         guard let jira = deps.jira, let ticketKey = TicketKey.find(title: snapshot.title, body: snapshot.body) else { return nil }
         let cursor = Cursor.ticket(key)
@@ -590,19 +595,61 @@ struct PRProcessor: Sendable {
             let text = String(cached[cached.index(after: bar)...])
             return text.isEmpty ? nil : text
         }
+        let down = (try? deps.state.cursor(Cursor.jiraDownSince)) != nil
+        if down, jiraProbed.withLock({ probed in defer { probed = true }; return probed }) {
+            countJiraMissed()
+            deps.log?.info("\(key.id) Jira not connected, reviewing without \(ticketKey)")
+            return nil
+        }
         runs.withLock { $0 += 1 }
         do {
             let text = try await jira.issue(ticketKey)
             try? deps.state.setCursor(cursor, "\(ticketKey)|\(text)")
+            try? deps.state.setCursor(Cursor.ticketTries(key), nil)
+            if down {
+                try? deps.state.setCursor(Cursor.jiraDownSince, nil)
+                try? deps.state.setCursor(Cursor.jiraMissed, nil)
+                deps.log?.info("Jira connected again")
+            }
             return text
         } catch {
-            switch error as? ClaudeError {
-            case .usageLimit?, .loginExpired?, .offline?: break
-            default: try? deps.state.setCursor(cursor, "\(ticketKey)|")
-            }
             deps.log?.error("\(key.id) ticket \(ticketKey) not read, reviewing without it: \(error)")
+            switch (error as? JiraReadError)?.kind {
+            case .noTool?:
+                await jiraDown(wasDown: down)
+            case .notFound?, .noAccess?:
+                try? deps.state.setCursor(cursor, "\(ticketKey)|")
+            case .other?, nil:
+                switch error as? ClaudeError {
+                case .usageLimit?, .loginExpired?, .offline?: break
+                default:
+                    let tries = (cursorInt(Cursor.ticketTries(key)) ?? 0) + 1
+                    let cache = tries >= Self.maxTicketTries
+                    if cache { try? deps.state.setCursor(cursor, "\(ticketKey)|") }
+                    try? deps.state.setCursor(Cursor.ticketTries(key), cache ? nil : String(tries))
+                }
+            }
             return nil
         }
+    }
+
+    private func cursorInt(_ name: String) -> Int? {
+        (try? deps.state.cursor(name)).flatMap { $0.flatMap { Int($0) } }
+    }
+
+    private func countJiraMissed() {
+        try? deps.state.setCursor(Cursor.jiraMissed, String((cursorInt(Cursor.jiraMissed) ?? 0) + 1))
+    }
+
+    /// Starts or continues an outage; only its start notifies.
+    private func jiraDown(wasDown: Bool) async {
+        countJiraMissed()
+        guard !wasDown else { return }
+        try? deps.state.setCursor(Cursor.jiraDownSince, String(Int64(deps.clock().timeIntervalSince1970)))
+        await deps.writer.notify(AgentNotification(
+            id: "jira_down", title: "Jira not connected",
+            body: "Reviews run without their ticket. Reconnect Atlassian in claude.ai connectors.",
+            url: URL(string: "https://claude.ai/settings/connectors")!), key: nil)
     }
 
     /// A usage limit pauses every run until its reset; any other failure counts toward `runFailures`.

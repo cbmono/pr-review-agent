@@ -27,10 +27,12 @@ public struct HealthReport: Equatable, Sendable {
     public var gh: CheckLine
     public var claude: CheckLine
     public var slack: CheckLine
-    public init(gh: CheckLine, claude: CheckLine, slack: CheckLine) {
+    public var jira: CheckLine
+    public init(gh: CheckLine, claude: CheckLine, slack: CheckLine, jira: CheckLine = CheckLine(ok: true, detail: "not checked")) {
         self.gh = gh
         self.claude = claude
         self.slack = slack
+        self.jira = jira
     }
 }
 
@@ -40,20 +42,40 @@ public struct HealthChecker: Sendable {
     let env: [String: String]
     let claude: ClaudeRunning
     let slack: SlackAPI
+    let jira: JiraAPI?
 
-    public init(runner: CommandRunning, config: AgentConfig, env: [String: String], claude: ClaudeRunning, slack: SlackAPI) {
+    public init(
+        runner: CommandRunning, config: AgentConfig, env: [String: String], claude: ClaudeRunning, slack: SlackAPI,
+        jira: JiraAPI? = nil
+    ) {
         self.runner = runner
         self.config = config
         self.env = env
         self.claude = claude
         self.slack = slack
+        self.jira = jira
     }
 
     public func run(now: Date) async -> HealthReport {
         async let gh = checkGH()
         async let claudeLine = checkClaude()
         async let slackLine = checkSlack(now: now)
-        return await HealthReport(gh: gh, claude: claudeLine, slack: slackLine)
+        async let jiraLine = checkJira()
+        return await HealthReport(gh: gh, claude: claudeLine, slack: slackLine, jira: jiraLine)
+    }
+
+    private func checkJira() async -> CheckLine {
+        guard let jira else { return CheckLine(ok: true, detail: "not checked") }
+        do {
+            try await jira.ping()
+            return CheckLine(ok: true, detail: "Atlassian connector connected")
+        } catch let e as JiraReadError where e.kind == .noTool {
+            return CheckLine(ok: false, detail: "Jira not connected: reconnect Atlassian in claude.ai Settings → Connectors")
+        } catch ClaudeError.usageLimit {
+            return CheckLine(ok: false, detail: "claude usage limit reached")
+        } catch {
+            return CheckLine(ok: false, detail: "\(error)")
+        }
     }
 
     private func checkGH() async -> CheckLine {

@@ -268,7 +268,8 @@ final class AppModel {
         let env = toolEnvironment(home: home.path, tools: cfg.tools, ghToken: nil)
         let claude = ClaudeCLI(runner: runner, claudePath: cfg.tools.claude, environment: env, runsDir: paths.claudeRuns)
         let slack = ClaudeSlack(claude: claude, model: cfg.searchModel, effort: cfg.searchEffort, searchTool: cfg.slack.searchTool, reactTool: cfg.slack.reactTool)
-        return await HealthChecker(runner: runner, config: cfg, env: env, claude: claude, slack: slack).run(now: Date())
+        let jira = ClaudeJira(claude: claude, model: cfg.searchModel, effort: cfg.searchEffort)
+        return await HealthChecker(runner: runner, config: cfg, env: env, claude: claude, slack: slack, jira: jira).run(now: Date())
     }
 
     func perform(_ action: RowAction, on key: PRKey) {
@@ -423,7 +424,7 @@ final class AppModel {
             snapshot = MenuSnapshotBuilder.build(
                 records: records, openThreads: openThreads, reviewing: activity.active, lastTick: try history.lastTick(), paused: paused,
                 usageLimitedUntil: usageLimitedUntil, mode: config.mode, autoApproveOn: config.autoApprove.enabled,
-                slackConnected: slackConnected, now: Date(), queued: activity.queued, ci: ci)
+                slackConnected: slackConnected, now: Date(), queued: activity.queued, ci: ci, jiraDown: try JiraOutage.current(state))
         } catch {
             log.error("menu: \(error)")
         }

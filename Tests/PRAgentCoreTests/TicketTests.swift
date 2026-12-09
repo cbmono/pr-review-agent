@@ -46,6 +46,61 @@ struct TicketTests {
         #expect(h.jira.calls == ["DPT-42"])
     }
 
+    private func ticketPR(_ h: EngineHarness, _ key: PRKey, _ ticket: String = "DPT-42") {
+        h.open(key)
+        h.github.snapshots[key]?.title = "[\(ticket)] add export"
+    }
+
+    @Test func test_jiraNoTool_notCachedAndCountsMissed() async throws {
+        let h = try EngineHarness.make()
+        h.post()
+        ticketPR(h, key)
+        h.jira.issues["DPT-42"] = .failure(JiraReadError(kind: .noTool, message: "No Jira tool is available"))
+        h.reviewer.reviews = [FakeReviewer.approve]
+        _ = await h.tick()
+        #expect(try h.state.cursor("jira:\(key.id)") == nil)
+        #expect(try h.state.cursor("jira_down_since") != nil)
+        #expect(try h.state.cursor("jira_missed") == "1")
+        #expect(h.notifier.sent.filter { $0.id == "jira_down" }.count == 1)
+    }
+
+    @Test func test_jiraOutage_clearsOnAnySuccessfulRead() async throws {
+        let h = try EngineHarness.make()
+        try h.state.setCursor("jira_down_since", "1795168800")
+        try h.state.setCursor("jira_missed", "4")
+        h.post()
+        ticketPR(h, key)
+        h.jira.issues["DPT-42"] = .success("Export CSV.")
+        h.reviewer.reviews = [FakeReviewer.approve]
+        _ = await h.tick()
+        #expect(try h.state.cursor("jira_down_since") == nil)
+        #expect(try h.state.cursor("jira_missed") == nil)
+    }
+
+    @Test func test_jiraOutage_triesOncePerTick() async throws {
+        let h = try EngineHarness.make()
+        let key2 = PRKey(owner: "acme", repo: "monorepo", number: 2)
+        try h.state.setCursor("jira_down_since", "1795168800")
+        h.post([key, key2])
+        ticketPR(h, key)
+        ticketPR(h, key2, "DPT-43")
+        h.jira.issues["DPT-42"] = .failure(JiraReadError(kind: .noTool, message: "no tool"))
+        h.jira.issues["DPT-43"] = .failure(JiraReadError(kind: .noTool, message: "no tool"))
+        h.reviewer.reviews = [FakeReviewer.approve, FakeReviewer.approve]
+        _ = await h.tick()
+        #expect(h.jira.calls.count == 1)
+        #expect(try h.state.cursor("jira_missed") == "2")
+        #expect(h.notifier.sent.filter { $0.id == "jira_down" }.isEmpty)
+    }
+
+    @Test func test_jiraOutage_menuShowsSinceAndMissed() throws {
+        let h = try EngineHarness.make()
+        #expect(try JiraOutage.current(h.state) == nil)
+        try h.state.setCursor("jira_down_since", "1795168800")
+        try h.state.setCursor("jira_missed", "3")
+        #expect(try JiraOutage.current(h.state) == JiraOutage(since: nov20, missed: 3))
+    }
+
     private var nov20: Date { Date(timeIntervalSince1970: 1_795_168_800) } // 2026-11-20T10:00:00Z
 
     @Test func test_issueAsOf_promptNamesTimeAndChangelog() async throws {

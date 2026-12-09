@@ -183,6 +183,12 @@ struct MenuView: View {
             Notice(symbol: "bolt.horizontal.circle.fill",
                    text: "Slack not connected — reconnect claude.ai Slack in Settings → Connectors", color: .orange)
         }
+        if let jira = model.snapshot.jiraDown {
+            Notice(symbol: "ticket.fill",
+                   text: "Jira not connected: \(jira.missed) review\(jira.missed == 1 ? "" : "s") ran without their ticket. "
+                       + "Reconnect Atlassian in claude.ai connectors.",
+                   color: .orange)
+        }
         if model.snapshot.icon == .usageLimited {
             Notice(symbol: model.loginExpired ? "person.crop.circle.badge.exclamationmark" : "hourglass",
                    text: model.loginExpired

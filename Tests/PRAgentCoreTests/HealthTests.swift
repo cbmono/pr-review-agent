@@ -71,4 +71,16 @@ struct HealthTests {
         let inv = claude.invocations[0]
         #expect(inv.model == "claude-opus-5-5" && inv.effort == "xhigh" && inv.builtInTools.isEmpty && inv.prompt == "Return ok true.")
     }
+
+    @Test func test_health_jiraNotConnected_saysReconnect() async {
+        let jira = FakeJira()
+        jira.pingResult = .failure(JiraReadError(kind: .noTool, message: "no tool"))
+        var c = AgentConfig.sample
+        c.allowlist = ["U01ABCDEF2"]
+        let claude = FakeClaude()
+        claude.responses = [.success(FakeClaude.ok(#"{"ok":true}"#))]
+        let r = await HealthChecker(runner: FakeRunner(), config: c, env: [:], claude: claude, slack: FakeSlack(), jira: jira)
+            .run(now: Date(timeIntervalSince1970: 10_000))
+        #expect(r.jira == CheckLine(ok: false, detail: "Jira not connected: reconnect Atlassian in claude.ai Settings → Connectors"))
+    }
 }
