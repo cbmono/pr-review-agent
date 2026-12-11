@@ -11,6 +11,12 @@ public struct SettingsDraft: Equatable, Sendable {
     public var orgsText: String
     public var botLoginsText: String
     public var githubUser: String
+    public var reviewerIdentity: ReviewerIdentity
+    public var tokenCommand: String
+    /// One argument per line.
+    public var tokenArgumentsText: String
+    public var reviewerLogin: String
+    public var ownerLoginsText: String
     public var channelsText: String
     public var autoApproveEnabled: Bool
     public var autoApprovePeopleText: String
@@ -26,6 +32,8 @@ public struct SettingsDraft: Equatable, Sendable {
     public var ghPath: String
     public var gitPath: String
     public var claudePath: String
+    /// Empty uses `~/.claude`.
+    public var claudeConfigDir: String
     public var searchTool: String
     public var reactTool: String
 
@@ -39,6 +47,11 @@ public struct SettingsDraft: Equatable, Sendable {
         orgsText = c.orgs.joined(separator: "\n")
         botLoginsText = c.botLogins.joined(separator: "\n")
         githubUser = c.github.user
+        reviewerIdentity = c.github.identity
+        tokenCommand = c.github.tokenCommand
+        tokenArgumentsText = c.github.tokenArguments.joined(separator: "\n")
+        reviewerLogin = c.github.reviewerLogin
+        ownerLoginsText = c.github.ownerLogins.joined(separator: "\n")
         channelsText = c.slack.channels.joined(separator: "\n")
         autoApproveEnabled = c.autoApprove.enabled
         autoApprovePeopleText = c.autoApprove.people.joined(separator: "\n")
@@ -54,9 +67,13 @@ public struct SettingsDraft: Equatable, Sendable {
         ghPath = c.tools.gh
         gitPath = c.tools.git
         claudePath = c.tools.claude
+        claudeConfigDir = c.tools.claudeConfigDir ?? ""
         searchTool = c.slack.searchTool
         reactTool = c.slack.reactTool
     }
+
+    /// The login the agent posts as with the chosen identity.
+    public var reviewer: String { reviewerIdentity == .account ? githubUser : reviewerLogin }
 
     /// `base` supplies anything the form does not edit.
     public func config(base: AgentConfig) -> AgentConfig {
@@ -70,6 +87,11 @@ public struct SettingsDraft: Equatable, Sendable {
         c.orgs = Self.lines(orgsText)
         c.botLogins = Self.lines(botLoginsText)
         c.github.user = githubUser.trimmingCharacters(in: .whitespacesAndNewlines)
+        c.github.identity = reviewerIdentity
+        c.github.tokenCommand = tokenCommand.trimmingCharacters(in: .whitespacesAndNewlines)
+        c.github.tokenArguments = Self.lines(tokenArgumentsText)
+        c.github.reviewerLogin = reviewerLogin.trimmingCharacters(in: .whitespacesAndNewlines)
+        c.github.ownerLogins = Self.lines(ownerLoginsText)
         c.slack.channels = Self.lines(channelsText)
         c.autoApprove.enabled = autoApproveEnabled
         c.autoApprove.people = Self.memberIDs(autoApprovePeopleText)
@@ -85,7 +107,8 @@ public struct SettingsDraft: Equatable, Sendable {
         c.tools = ToolPaths(
             gh: ghPath.trimmingCharacters(in: .whitespacesAndNewlines),
             git: gitPath.trimmingCharacters(in: .whitespacesAndNewlines),
-            claude: claudePath.trimmingCharacters(in: .whitespacesAndNewlines))
+            claude: claudePath.trimmingCharacters(in: .whitespacesAndNewlines),
+            claudeConfigDir: Self.nonEmpty(claudeConfigDir))
         c.slack.searchTool = searchTool.trimmingCharacters(in: .whitespacesAndNewlines)
         c.slack.reactTool = reactTool.trimmingCharacters(in: .whitespacesAndNewlines)
         return c
@@ -103,15 +126,21 @@ public struct SettingsDraft: Equatable, Sendable {
     public var errors: [String] {
         var c = config(base: AgentConfig())
         c.tools = c.tools.expanded(home: NSHomeDirectory())
+        c.github = c.github.expanded(home: NSHomeDirectory())
         return ConfigValidation.errors(c)
     }
 
-    /// Models, efforts, user, tool paths and the Slack tools are read once when the engine is built.
+    /// Models, efforts, the GitHub identity, tool paths and the Slack tools are read once when the engine is built.
     public static func needsEngineRebuild(old: AgentConfig, new: AgentConfig) -> Bool {
-        old.model != new.model || old.effort != new.effort || old.github.user != new.github.user
+        old.model != new.model || old.effort != new.effort || old.github != new.github
             || old.learnModel != new.learnModel || old.learnEffort != new.learnEffort
             || old.tools != new.tools || old.slack.searchTool != new.slack.searchTool
             || old.slack.reactTool != new.slack.reactTool
+    }
+
+    private static func nonEmpty(_ text: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
     }
 
     private static func lines(_ text: String) -> [String] {

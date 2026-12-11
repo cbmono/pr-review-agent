@@ -1,6 +1,14 @@
 import Foundation
 
-/// GitHub access through the `gh` CLI. The token is always fetched for the configured user and passed
+/// Who `GhGitHub` acts as.
+public enum GitHubIdentity: Equatable, Sendable {
+    /// A login `gh` is logged in as; its token comes from `gh auth token --user`.
+    case account(user: String)
+    /// Whatever token the command prints; `login` is who that token posts as (`gh api user` fails for app tokens).
+    case tokenCommand(TokenCommand, login: String)
+}
+
+/// GitHub access through the `gh` CLI. The token is always fetched for the configured identity and passed
 /// as `GH_TOKEN`, so switching the active gh account never changes who posts.
 public final class GhGitHub: GitHubAPI, @unchecked Sendable {
     private static let tokenTTL: TimeInterval = 600
@@ -9,36 +17,58 @@ public final class GhGitHub: GitHubAPI, @unchecked Sendable {
 
     private let runner: CommandRunning
     private let ghPath: String
-    private let user: String
+    private let identity: GitHubIdentity
     private let baseEnv: [String: String]
     private let clock: @Sendable () -> Date
     private let lock = NSLock()
     private var cached: (token: String, fetchedAt: Date)?
 
-    public init(runner: CommandRunning, ghPath: String, user: String, baseEnv: [String: String], clock: @escaping @Sendable () -> Date = Date.init) {
+    public init(runner: CommandRunning, ghPath: String, identity: GitHubIdentity, baseEnv: [String: String], clock: @escaping @Sendable () -> Date = Date.init) {
         self.runner = runner
         self.ghPath = ghPath
-        self.user = user
+        self.identity = identity
         self.baseEnv = baseEnv
         self.clock = clock
     }
 
+    public convenience init(runner: CommandRunning, ghPath: String, user: String, baseEnv: [String: String], clock: @escaping @Sendable () -> Date = Date.init) {
+        self.init(runner: runner, ghPath: ghPath, identity: .account(user: user), baseEnv: baseEnv, clock: clock)
+    }
+
     public func token() async throws -> String {
         let now = clock()
-        if let cached = lock.withLock({ cached }), now.timeIntervalSince(cached.fetchedAt) < Self.tokenTTL {
+        let ttl: TimeInterval
+        switch identity {
+        case .account: ttl = Self.tokenTTL
+        case .tokenCommand: ttl = TokenCommand.ttl
+        }
+        if let cached = lock.withLock({ cached }), now.timeIntervalSince(cached.fetchedAt) < ttl {
             return cached.token
         }
-        let result = try await runner.run(ghPath, ["auth", "token", "--user", user, "--hostname", "github.com"],
-                                          cwd: nil, environment: baseEnv, stdin: nil, timeout: Self.tokenTimeout)
-        guard result.exitCode == 0 else { throw GitHubError.auth(result.stderr) }
-        let token = result.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !token.isEmpty else { throw GitHubError.auth("empty token for \(user)") }
+        let token: String
+        switch identity {
+        case .account(let user):
+            let result = try await runner.run(ghPath, ["auth", "token", "--user", user, "--hostname", "github.com"],
+                                              cwd: nil, environment: baseEnv, stdin: nil, timeout: Self.tokenTimeout)
+            guard result.exitCode == 0 else { throw GitHubError.auth(result.stderr) }
+            token = result.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !token.isEmpty else { throw GitHubError.auth("empty token for \(user)") }
+        case .tokenCommand(let command, _):
+            token = try await command.fetch(runner: runner, environment: baseEnv)
+        }
         lock.withLock { cached = (token, now) }
         return token
     }
 
+    /// With a token command, the configured login as GraphQL names it: an app's login drops its `[bot]` suffix there.
     public func viewerLogin() async throws -> String {
-        try await gh(["api", "user", "--jq", ".login"]).stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+        if case .tokenCommand(_, let login) = identity { return Self.graphQLLogin(login) }
+        return try await gh(["api", "user", "--jq", ".login"]).stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func graphQLLogin(_ login: String) -> String {
+        let trimmed = login.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.lowercased().hasSuffix("[bot]") ? String(trimmed.dropLast(5)) : trimmed
     }
 
     /// Pages of checks past this many stay unread, and the snapshot says so (`checksTruncated`).
@@ -149,6 +179,8 @@ public final class GhGitHub: GitHubAPI, @unchecked Sendable {
     }
 
     public func reviewRequests(orgs: [String], viewer: String) async throws -> [ReviewRequest] {
+        // `@me` means nothing to an app token, and an app cannot be requested as a reviewer by login.
+        if case .tokenCommand = identity { return [] }
         guard !orgs.isEmpty else { return [] }
         let out = try await gh(["api", "graphql", "-f", "query=\(ReviewRequestParser.query)",
                                 "-f", "q=\(ReviewRequestParser.searchQuery(orgs: orgs))"])
@@ -158,8 +190,24 @@ public final class GhGitHub: GitHubAPI, @unchecked Sendable {
 
     // MARK: -
 
-    /// `partialData`: a GraphQL call that failed for some fields still returns when the body has `data`.
+    /// `partialData`: a GraphQL call that failed for some fields still returns when the body has `data`. A token
+    /// command's token GitHub refuses (revoked, or expired early) is fetched again once and the call retried.
     private func gh(_ arguments: [String], stdin: Data? = nil, partialData: Bool = false) async throws -> CommandResult {
+        do {
+            return try await ghOnce(arguments, stdin: stdin, partialData: partialData)
+        } catch GitHubError.auth(let message) where Self.isUnauthorized(message) {
+            guard case .tokenCommand = identity else { throw GitHubError.auth(message) }
+            return try await ghOnce(arguments, stdin: stdin, partialData: partialData)
+        }
+    }
+
+    /// GitHub rejected the token itself (HTTP 401), so the request did nothing and can be sent again.
+    private static func isUnauthorized(_ stderr: String) -> Bool {
+        let lower = stderr.lowercased()
+        return lower.contains("401") || lower.contains("bad credentials")
+    }
+
+    private func ghOnce(_ arguments: [String], stdin: Data?, partialData: Bool) async throws -> CommandResult {
         var env = baseEnv
         env["GH_TOKEN"] = try await token()
         let result = try await runner.run(ghPath, arguments, cwd: nil, environment: env, stdin: stdin, timeout: Self.apiTimeout)

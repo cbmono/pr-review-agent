@@ -12,7 +12,19 @@ public enum ConfigValidation {
         if c.orgs.isEmpty { out.append("Add at least one GitHub org.") }
         for org in c.orgs where org.wholeMatch(of: #/^[A-Za-z0-9-]+$/#) == nil { out.append("Org \"\(org)\" is not a valid GitHub name.") }
 
-        if c.github.user.wholeMatch(of: #/^[A-Za-z0-9-]+$/#) == nil { out.append("GitHub user \"\(c.github.user)\" is not a valid GitHub login.") }
+        switch c.github.identity {
+        case .account:
+            if c.github.user.wholeMatch(of: #/^[A-Za-z0-9-]+$/#) == nil { out.append("GitHub user \"\(c.github.user)\" is not a valid GitHub login.") }
+        case .tokenCommand:
+            if !c.github.tokenCommand.hasPrefix("/") { out.append("Token command must be an absolute path.") }
+            let login = c.github.reviewerLogin
+            if login.isEmpty { out.append("Add the reviewer login the token posts as, e.g. my-app[bot].") }
+            else if login.wholeMatch(of: #/^[A-Za-z0-9-]+(\[bot\])?$/#) == nil { out.append("Reviewer login \"\(login)\" is not a valid GitHub login.") }
+            for owner in c.github.ownerLogins {
+                if owner.wholeMatch(of: #/^[A-Za-z0-9-]+$/#) == nil { out.append("Owner \"\(owner)\" is not a valid GitHub login.") }
+                else if owner.caseInsensitiveCompare(login) == .orderedSame { out.append("Owner \"\(owner)\" is the reviewer itself.") }
+            }
+        }
 
         if c.slack.channels.isEmpty { out.append("Add at least one Slack channel.") }
         for ch in c.slack.channels where ch.wholeMatch(of: #/^[CDG][A-Z0-9]+$/#) == nil { out.append("Slack channel \"\(ch)\" is not a channel ID (C…).") }
@@ -28,6 +40,7 @@ public enum ConfigValidation {
         for (name, path) in [("gh", c.tools.gh), ("git", c.tools.git), ("claude", c.tools.claude)] where !path.hasPrefix("/") {
             out.append("Tool path for \(name) must be an absolute path.")
         }
+        if let dir = c.tools.claudeConfigDir, !dir.hasPrefix("/") { out.append("Claude config directory must be an absolute path.") }
         return out
     }
 

@@ -188,7 +188,7 @@ struct SettingsView: View {
             Stepper("Check every \(draft.tickMinutes) min", value: $draft.tickMinutes, in: 1...60)
         } footer: {
             Text(draft.mode == .live
-                 ? "Live posts reviews, approvals and ✅ reactions as \(draft.githubUser)."
+                 ? "Live posts reviews, approvals and ✅ reactions as \(draft.reviewer)."
                  : "Dry-run records what it would do and posts nothing on its own.")
                 .font(.caption).foregroundStyle(.secondary)
         }
@@ -226,12 +226,32 @@ struct SettingsView: View {
             help("In Slack open the channel, then copy the channel ID or the channel link.")
         }
         Section {
-            TextField("GitHub user", text: $draft.githubUser)
+            Picker("Reviewer identity", selection: $draft.reviewerIdentity) {
+                Text("GitHub account").tag(ReviewerIdentity.account)
+                Text("Token command").tag(ReviewerIdentity.tokenCommand)
+            }
+            switch draft.reviewerIdentity {
+            case .account:
+                TextField("GitHub user", text: $draft.githubUser)
+            case .tokenCommand:
+                TextField("Token command", text: $draft.tokenCommand, prompt: Text("/path/to/token-helper"))
+                LabeledContent("Arguments") { orgs(text: $draft.tokenArgumentsText) }
+                TextField("Reviewer login", text: $draft.reviewerLogin, prompt: Text("my-app[bot]"))
+                LabeledContent("Owners") { orgs(text: $draft.ownerLoginsText) }
+            }
+        } header: {
+            Text("Reviewer")
+        } footer: {
+            help(draft.reviewerIdentity == .account
+                 ? "The agent reviews and approves as this GitHub user; gh must be logged in as it. Your own PRs are left alone."
+                 : "A token command lets the reviewer post as a GitHub App bot, separate from you. The command (arguments one per line) prints a GitHub token on stdout and exits 0; the token must stay valid for 45 minutes. Reviewer login: who the token posts as. Owners: your GitHub logins, one per line; the bot reviews their PRs, and a review an owner leaves by hand on someone else's PR stops the agent there.")
+        }
+        Section {
             orgs(text: $draft.orgsText)
         } header: {
             countedHeader("GitHub orgs", draft.orgsText)
         } footer: {
-            help("Orgs one per line. The agent reviews and approves as the GitHub user.")
+            help("Orgs one per line.")
         }
         Section {
             orgs(text: $draft.botLoginsText)
@@ -247,7 +267,7 @@ struct SettingsView: View {
             Toggle("Auto-approve", isOn: Binding(
                 get: { draft.autoApproveEnabled },
                 set: { on in
-                    draft.autoApproveEnabled = on && model.confirmAutoApprove(user: draft.githubUser)
+                    draft.autoApproveEnabled = on && model.confirmAutoApprove(user: draft.reviewer)
                 }))
         } footer: {
             help("Approves every PR by these people without a review or CI check.")
@@ -326,6 +346,14 @@ struct SettingsView: View {
             TextField("gh", text: $draft.ghPath)
             TextField("git", text: $draft.gitPath)
             TextField("claude", text: $draft.claudePath)
+        }
+        Section {
+            TextField("Config directory", text: $draft.claudeConfigDir, prompt: Text("~/.claude"))
+        } header: {
+            Text("Claude account")
+        } footer: {
+            let dir = draft.claudeConfigDir.trimmingCharacters(in: .whitespacesAndNewlines)
+            help("Empty uses your own Claude Code login. To give the agent its own account, pick a directory and log it in once in Terminal: CLAUDE_CONFIG_DIR=\(dir.isEmpty ? "<dir>" : dir) claude, then /login. Set up the Slack and Atlassian connectors, or the Slack plugin, on that account too.")
         }
         Section {
             HStack {

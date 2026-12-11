@@ -251,5 +251,7 @@ public func toolEnvironment(home: String, tools: ToolPaths, ghToken: String?) ->
     // Claude Code's keychain auth needs USER and TMPDIR as well as HOME.
     var env = ["HOME": home, "PATH": dirs.joined(separator: ":"), "LANG": "en_US.UTF-8", "USER": NSUserName(), "LOGNAME": NSUserName(), "TMPDIR": NSTemporaryDirectory()]
     if let ghToken { env["GH_TOKEN"] = ghToken }
+    // Claude Code reads its login, plugins and connectors from here instead of ~/.claude.
+    if let dir = tools.claudeConfigDir, !dir.isEmpty { env["CLAUDE_CONFIG_DIR"] = dir }
     return env
 }

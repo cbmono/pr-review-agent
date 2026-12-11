@@ -131,7 +131,7 @@ extension TickEngine {
             guard record.isAddedByHand || Discovery.isListed(poster: record.author, config: config) else {
                 throw ManualActionError.notAllowed("author is not on the people list")
             }
-            try self.adoptHandReviews(key, snapshot, viewer: viewer)
+            try self.adoptHandReviews(key, snapshot, viewer: viewer, config: config)
             try PRProcessor(deps: self.deps, reactions: self.reactions).adoptViewerThreads(key, snapshot, viewer: viewer)
             try self.reopen(record, actor: .user)
             try self.deps.state.setCursor(Cursor.ticket(key), nil)
@@ -143,7 +143,8 @@ extension TickEngine {
 
     /// Stores a pasted PR as a hand-added record (no Slack post); the next tick reviews it. Drafts are kept and wait
     /// for ready; anything unreadable, not open, the viewer's own or already tracked is refused and stores nothing.
-    public func addPR(_ key: PRKey) async throws {
+    /// `config` says whose hand reviews to adopt (`isHandReviewer`).
+    public func addPR(_ key: PRKey, config: AgentConfig = AgentConfig()) async throws {
         try await exclusive(key) {
             guard try self.deps.state.record(key) == nil else {
                 throw ManualActionError.notAllowed("PR is already tracked — use Re-review")
@@ -161,9 +162,10 @@ extension TickEngine {
             // Reviews the user already left by hand: adopt and reopen, or the next tick marks the PR hands off.
             let known = try self.deps.state.ownReviewIds(key)
             guard snapshot.reviews.contains(where: {
-                $0.author.caseInsensitiveCompare(viewer) == .orderedSame && $0.state != .pending && !known.contains($0.id)
+                isHandReviewer($0.author, viewer: viewer, prAuthor: snapshot.author, config: config)
+                    && $0.state != .pending && !known.contains($0.id)
             }), let record = try self.deps.state.record(key) else { return }
-            try self.adoptHandReviews(key, snapshot, viewer: viewer)
+            try self.adoptHandReviews(key, snapshot, viewer: viewer, config: config)
             try PRProcessor(deps: self.deps, reactions: self.reactions).adoptViewerThreads(key, snapshot, viewer: viewer)
             try self.reopen(record, actor: .user)
         }

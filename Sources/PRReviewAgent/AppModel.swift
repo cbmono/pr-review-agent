@@ -187,7 +187,7 @@ final class AppModel {
         autoApproveSwitch = next.autoApprove.enabled
         defer { autoApproveSwitch = config.autoApprove.enabled }
         if next.autoApprove.enabled {
-            guard confirmAutoApprove(user: config.github.user) else { return }
+            guard confirmAutoApprove(user: config.github.reviewer) else { return }
         }
         do {
             try next.save(to: paths.config)
@@ -260,9 +260,10 @@ final class AppModel {
     func saveSettings(_ draft: SettingsDraft, loaded: SettingsDraft) -> Bool {
         var new = draft.config(base: config, loaded: loaded)
         new.tools = new.tools.expanded(home: home.path)
+        new.github = new.github.expanded(home: home.path)
         let switchingToLive = (gate.pending?.config.mode ?? config.mode) == .dryRun && new.mode == .live
         if switchingToLive {
-            let text = "Switching to live clears dry-run state. The agent will post reviews and approvals as \(new.github.user)."
+            let text = "Switching to live clears dry-run state. The agent will post reviews and approvals as \(new.github.reviewer)."
             guard confirm(title: "Switch to live?", text: text, button: "Switch to Live", warning: true) else { return false }
         }
         if let now = gate.requestApply(PendingApply(config: new, clearState: switchingToLive)) {
@@ -276,6 +277,7 @@ final class AppModel {
     func healthCheck(_ draft: SettingsDraft) async -> HealthReport {
         var cfg = draft.config(base: config)
         cfg.tools = cfg.tools.expanded(home: home.path)
+        cfg.github = cfg.github.expanded(home: home.path)
         let runner = ProcessRunner()
         let env = toolEnvironment(home: home.path, tools: cfg.tools, ghToken: nil)
         let claude = ClaudeCLI(runner: runner, claudePath: cfg.tools.claude, environment: env, runsDir: paths.claudeRuns)
@@ -354,7 +356,7 @@ final class AppModel {
                 if startRun { requestRun() }
             }
             do {
-                try await engine.addPR(key)
+                try await engine.addPR(key, config: config)
                 track(.queued(key))
                 startRun = true
                 log.info("\(key.id) added by user")
@@ -470,7 +472,7 @@ final class AppModel {
         guard let dir = Bundle.main.executableURL?.deletingLastPathComponent() else { return nil }
         let server = dir.appendingPathComponent("pra-org-search").path
         guard FileManager.default.isExecutableFile(atPath: server), !config.orgs.isEmpty else { return nil }
-        return OrgSearch(serverPath: server, ghPath: config.tools.gh, orgs: config.orgs)
+        return OrgSearch(serverPath: server, ghPath: config.tools.gh, orgs: config.orgs, tokenCommand: config.github.tokenCommandLine)
     }
 
     /// The real deps. Model, effort, user and tool paths are read once here.
@@ -479,7 +481,7 @@ final class AppModel {
         let tools = config.tools
         let runner = ProcessRunner()
         let env = toolEnvironment(home: home, tools: tools, ghToken: nil)
-        let github = GhGitHub(runner: runner, ghPath: tools.gh, user: config.github.user, baseEnv: env)
+        let github = GhGitHub(runner: runner, ghPath: tools.gh, identity: config.github.ghIdentity, baseEnv: env)
         let repos = GitRepoManager(
             runner: runner, gitPath: tools.git, ghPath: tools.gh, reposDir: paths.repos, runsDir: paths.runs,
             environment: { toolEnvironment(home: home, tools: tools, ghToken: try await github.token()) })
@@ -502,7 +504,7 @@ final class AppModel {
     }
 
     private func confirmApproval(_ key: PRKey, headSha: String, ci: CIState) -> Bool {
-        var text = "Head \(headSha.prefix(7)) · CI \(ci.rawValue). This posts a real approval as \(config.github.user), even in dry-run."
+        var text = "Head \(headSha.prefix(7)) · CI \(ci.rawValue). This posts a real approval as \(config.github.reviewer), even in dry-run."
         if ci != .green { text += "\n\nCI is not green." }
         return confirm(title: "Approve \(key.repo)#\(key.number)?", text: text, button: "Approve", warning: ci != .green)
     }
