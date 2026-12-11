@@ -60,10 +60,17 @@ public struct ClaudeSlack: SlackAPI {
     /// Searches only the listed members' posts and returns only the GitHub-link text: transcribing a busy channel timed out.
     /// Repeated `from:` modifiers are an OR in Slack search, so one filter per date covers up to `chunkSize` people.
     /// The poster is the author ID the search result states, never a handle the model picked.
-    public func messages(channel: String, people: [String], since: Date, now: Date) async throws -> [SlackMessage] {
-        let ids = Self.memberIDs(from: people).ids
-        guard !ids.isEmpty, since <= now else { return [] }
+    public func messages(channel: String, from posters: Posters, since: Date, now: Date) async throws -> [SlackMessage] {
+        guard since <= now else { return [] }
         let days = SlackWindow.days(from: since, to: now)
+        guard case .people(let people) = posters else {
+            let filters = days.map { "in:<#\(channel)> on:\($0)" }
+            var seen = Set<String>()
+            return try await search(filters: filters, authors: nil, since: since, now: now)
+                .sorted { $0.0 < $1.0 }.map(\.1).filter { seen.insert($0.ts).inserted }
+        }
+        let ids = Self.memberIDs(from: people).ids
+        guard !ids.isEmpty else { return [] }
         var found: [(Double, SlackMessage)] = []
         for start in stride(from: 0, to: ids.count, by: Self.chunkSize) {
             let chunk = Array(ids[start..<min(start + Self.chunkSize, ids.count)])
@@ -75,7 +82,8 @@ public struct ClaudeSlack: SlackAPI {
         return found.sorted { $0.0 < $1.0 }.map(\.1).filter { seen.insert($0.ts).inserted }
     }
 
-    private func search(filters: [String], authors: Set<String>, since: Date, now: Date) async throws -> [(Double, SlackMessage)] {
+    /// `authors` nil accepts any member ID as the poster.
+    private func search(filters: [String], authors: Set<String>?, since: Date, now: Date) async throws -> [(Double, SlackMessage)] {
         // A JSON array marks where each filter starts and ends; the model must not split one into its parts.
         let list = "[" + filters.map { "\"\($0)\"" }.joined(separator: ", ") + "]"
         let prompt = """
@@ -97,7 +105,7 @@ public struct ClaudeSlack: SlackAPI {
             // The search tool JSON-escapes slashes; PRLinkExtractor needs plain ones.
             let text = message.text.replacingOccurrences(of: #"\/"#, with: "/")
             guard let value = SlackWindow.seconds(message.ts), value >= earliest, value <= latest,
-                  let poster = message.authorId.map(Self.bare), Self.isMemberID(poster), authors.contains(poster),
+                  let poster = message.authorId.map(Self.bare), Self.isMemberID(poster), authors?.contains(poster) ?? true,
                   text.range(of: "github.com/", options: .caseInsensitive) != nil else { return nil }
             return (value, SlackMessage(ts: message.ts, poster: poster, text: text))
         }

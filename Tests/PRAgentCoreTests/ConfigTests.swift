@@ -82,4 +82,13 @@ struct ConfigTests {
         let t = ToolPaths(gh: "~/bin/gh", git: "/usr/bin/git", claude: "~/.local/bin/claude").expanded(home: "/Users/x")
         #expect(t.gh == "/Users/x/bin/gh" && t.git == "/usr/bin/git" && t.claude == "/Users/x/.local/bin/claude")
     }
+
+    @Test func test_reviewFrom_defaultsToAllowlist_andRoundTripsAnyone() throws {
+        let old = try JSONDecoder().decode(AgentConfig.self, from: Data("{}".utf8))
+        #expect(old.reviewFrom == .allowlist)
+        var c = AgentConfig()
+        c.reviewFrom = .anyone
+        let back = try JSONDecoder().decode(AgentConfig.self, from: try JSONEncoder().encode(c))
+        #expect(back.reviewFrom == .anyone)
+    }
 }

@@ -102,10 +102,16 @@ public struct AutoApproveConfig: Codable, Equatable, Sendable {
     }
 }
 
+/// Whose Slack posts count: the allowlist (and auto-approve people), or anyone posting in the channels.
+public enum ReviewFrom: String, Codable, Equatable, Sendable {
+    case allowlist, anyone
+}
+
 public struct AgentConfig: Codable, Equatable, Sendable {
     public var mode: Mode = .live
     public var tickMinutes: Int = 5
     public var allowlist: [String] = []
+    public var reviewFrom: ReviewFrom = .allowlist
     public var orgs: [String] = []
     public var github = GitHubConfig()
     public var slack = SlackConfig()
@@ -139,7 +145,7 @@ public struct AgentConfig: Codable, Equatable, Sendable {
     public var blockingAreas: Set<FindingCategory> { Set(FindingCategory.allCases.filter { level($0) == .block }) }
 
     private enum CodingKeys: String, CodingKey {
-        case mode, tickMinutes, allowlist, orgs, github, slack, tools, limits
+        case mode, tickMinutes, allowlist, reviewFrom, orgs, github, slack, tools, limits
         case reviewAreas, model, effort, searchModel, searchEffort, notifications, openAtLogin, autoApprove, botLogins
         case learnModel, learnEffort
         /// Read only: configs saved before review areas listed the categories that blocked.
@@ -154,6 +160,7 @@ public struct AgentConfig: Codable, Equatable, Sendable {
         try c.encode(mode, forKey: .mode)
         try c.encode(tickMinutes, forKey: .tickMinutes)
         try c.encode(allowlist, forKey: .allowlist)
+        try c.encode(reviewFrom, forKey: .reviewFrom)
         try c.encode(orgs, forKey: .orgs)
         try c.encode(github, forKey: .github)
         try c.encode(slack, forKey: .slack)
@@ -178,6 +185,7 @@ public struct AgentConfig: Codable, Equatable, Sendable {
         mode = try c.decodeIfPresent(Mode.self, forKey: .mode) ?? def.mode
         tickMinutes = try c.decodeIfPresent(Int.self, forKey: .tickMinutes) ?? def.tickMinutes
         allowlist = try c.decodeIfPresent([String].self, forKey: .allowlist) ?? def.allowlist
+        reviewFrom = try c.decodeIfPresent(ReviewFrom.self, forKey: .reviewFrom) ?? def.reviewFrom
         orgs = try c.decodeIfPresent([String].self, forKey: .orgs) ?? def.orgs
         github = try c.decodeIfPresent(GitHubConfig.self, forKey: .github) ?? def.github
         slack = try c.decodeIfPresent(SlackConfig.self, forKey: .slack) ?? def.slack

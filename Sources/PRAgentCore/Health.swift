@@ -112,11 +112,19 @@ public struct HealthChecker: Sendable {
     }
 
     private func checkSlack(now: Date) async -> CheckLine {
-        guard let channel = config.slack.channels.first, let person = config.allowlist.first else {
+        guard let channel = config.slack.channels.first else {
+            return CheckLine(ok: false, detail: "add a channel to check Slack")
+        }
+        let posters: Posters
+        if config.reviewFrom == .anyone {
+            posters = .anyone
+        } else if let person = config.allowlist.first {
+            posters = .people([person])
+        } else {
             return CheckLine(ok: false, detail: "add people to check Slack")
         }
         do {
-            _ = try await slack.messages(channel: channel, people: [person], since: now.addingTimeInterval(-3600), now: now)
+            _ = try await slack.messages(channel: channel, from: posters, since: now.addingTimeInterval(-3600), now: now)
             return CheckLine(ok: true, detail: "Slack connector connected")
         } catch SlackError.notConnected {
             return CheckLine(ok: false, detail: "Slack connector not connected — reconnect claude.ai Slack in Settings → Connectors")

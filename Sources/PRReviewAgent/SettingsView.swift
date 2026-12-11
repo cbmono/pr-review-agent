@@ -200,11 +200,19 @@ struct SettingsView: View {
 
     @ViewBuilder private var whoAndWhere: some View {
         Section {
+            Picker("Review posts from", selection: $draft.reviewFrom) {
+                Text("Allowlist only").tag(ReviewFrom.allowlist)
+                Text("Anyone in the channels").tag(ReviewFrom.anyone)
+            }
+        } footer: {
+            help("Posts someone else marked with :eyes: are skipped either way; the agent marks the ones it reviews.")
+        }
+        Section {
             SlackIDList(text: $draft.allowlistText, kind: .member)
         } header: {
             countedHeader("Allowlist", draft.allowlistText)
         } footer: {
-            help(Self.memberHelp)
+            help(draft.reviewFrom == .anyone ? "Not used while reviewing anyone's posts. " + Self.memberHelp : Self.memberHelp)
         }
         Section {
             SlackIDList(text: $draft.channelsText, kind: .channel)

@@ -32,8 +32,14 @@ final class FakeSlack: SlackAPI, @unchecked Sendable {
 
     var messagesCalls: [(channel: String, people: [String], since: Date)] { lock.withLock { _messagesCalls } }
 
-    func messages(channel: String, people: [String], since: Date, now: Date) async throws -> [SlackMessage] {
-        lock.withLock { _messagesCalls.append((channel, people, since)) }
+    /// Whose posts each read asked for, in call order.
+    var posters: [Posters] { lock.withLock { _posters } }
+    private var _posters: [Posters] = []
+
+    func messages(channel: String, from posters: Posters, since: Date, now: Date) async throws -> [SlackMessage] {
+        let people: [String]
+        if case .people(let p) = posters { people = p } else { people = [] }
+        lock.withLock { _messagesCalls.append((channel, people, since)); _posters.append(posters) }
         if let error { throw error }
         return messages
     }

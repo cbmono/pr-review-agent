@@ -7,6 +7,7 @@ public struct SettingsDraft: Equatable, Sendable {
     public var notifications: Bool
     public var openAtLogin: Bool
     public var allowlistText: String
+    public var reviewFrom: ReviewFrom
     public var orgsText: String
     public var botLoginsText: String
     public var githubUser: String
@@ -34,6 +35,7 @@ public struct SettingsDraft: Equatable, Sendable {
         notifications = c.notifications
         openAtLogin = c.openAtLogin
         allowlistText = c.allowlist.joined(separator: "\n")
+        reviewFrom = c.reviewFrom
         orgsText = c.orgs.joined(separator: "\n")
         botLoginsText = c.botLogins.joined(separator: "\n")
         githubUser = c.github.user
@@ -64,6 +66,7 @@ public struct SettingsDraft: Equatable, Sendable {
         c.notifications = notifications
         c.openAtLogin = openAtLogin
         c.allowlist = Self.memberIDs(allowlistText)
+        c.reviewFrom = reviewFrom
         c.orgs = Self.lines(orgsText)
         c.botLogins = Self.lines(botLoginsText)
         c.github.user = githubUser.trimmingCharacters(in: .whitespacesAndNewlines)

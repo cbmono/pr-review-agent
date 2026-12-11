@@ -390,6 +390,17 @@ struct SlackTests {
         let t = "HTTPS://GitHub.com/ACME/Monorepo/pull/5 https://github.com/a/b/pull/0 https://github.com/acme/monorepo/pull/5"
         #expect(PRLinkExtractor.keys(in: t).map(\.id) == ["acme/monorepo#5"])
     }
+
+    @Test func test_read_anyone_searchesWithoutFrom_andKeepsAnyAuthor() async throws {
+        let fake = FakeClaude()
+        fake.responses = reply(#"{"ok":true,"messages":[{"ts":"1799990001.0","authorId":"U0000CAROL","text":"https://github.com/acme/monorepo/pull/1"}]}"#)
+        let got = try await slack(fake).messages(channel: "C1", from: .anyone, since: since, now: now)
+        #expect(fake.invocations.count == 1)
+        let prompt = try #require(fake.invocations.first?.prompt)
+        #expect(prompt.contains("in:<#C1> on:"))
+        #expect(!prompt.contains("from:<@"))
+        #expect(got.map(\.poster) == ["U0000CAROL"])
+    }
 }
 
 /// Records the waits a ClaudeSlack asks for instead of sleeping.

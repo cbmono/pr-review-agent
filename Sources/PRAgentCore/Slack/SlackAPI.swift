@@ -30,8 +30,23 @@ public enum SlackReaction {
     public static let changesRequested = "speech_balloon"
 }
 
+/// Whose posts a channel read returns.
+public enum Posters: Equatable, Sendable {
+    /// Only these people; an empty list reads nothing.
+    case people([String])
+    /// Anyone posting in the channel.
+    case anyone
+}
+
 public protocol SlackAPI: Sendable {
-    /// Posts by `people` in `channel` from `since` to `now` that link to GitHub, oldest first. Empty `people` reads nothing.
-    func messages(channel: String, people: [String], since: Date, now: Date) async throws -> [SlackMessage]
+    /// Posts by `posters` in `channel` from `since` to `now` that link to GitHub, oldest first.
+    func messages(channel: String, from posters: Posters, since: Date, now: Date) async throws -> [SlackMessage]
     func react(channel: String, ts: String, name: String) async throws
+}
+
+extension SlackAPI {
+    /// Posts by `people` in `channel`; empty `people` reads nothing.
+    public func messages(channel: String, people: [String], since: Date, now: Date) async throws -> [SlackMessage] {
+        try await messages(channel: channel, from: .people(people), since: since, now: now)
+    }
 }

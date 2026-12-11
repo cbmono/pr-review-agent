@@ -220,15 +220,21 @@ public actor TickEngine {
 
     /// One search per channel over today's window; `.notConnected` stops further reads but not the tick.
     private func readSlack(_ config: AgentConfig, _ summary: inout TickSummary) async -> [(channel: String, messages: [SlackMessage])] {
-        var people: [String] = []
-        for entry in config.allowlist + (config.autoApprove.enabled ? config.autoApprove.people : []) where !people.contains(entry) {
-            people.append(entry)
-        }
-        let skipped = ClaudeSlack.memberIDs(from: people).skipped
-        if !skipped.isEmpty {
-            let note = "Slack: not member IDs, skipped: \(skipped.joined(separator: ", "))"
-            deps.log?.error(note)
-            summary.errors.append(note)
+        let posters: Posters
+        if config.reviewFrom == .anyone {
+            posters = .anyone
+        } else {
+            var people: [String] = []
+            for entry in config.allowlist + (config.autoApprove.enabled ? config.autoApprove.people : []) where !people.contains(entry) {
+                people.append(entry)
+            }
+            let skipped = ClaudeSlack.memberIDs(from: people).skipped
+            if !skipped.isEmpty {
+                let note = "Slack: not member IDs, skipped: \(skipped.joined(separator: ", "))"
+                deps.log?.error(note)
+                summary.errors.append(note)
+            }
+            posters = .people(people)
         }
 
         let now = deps.clock()
@@ -242,7 +248,7 @@ public actor TickEngine {
                 let lastRead = try deps.state.cursor(Cursor.slackRead(channel))
                     .flatMap(TimeInterval.init).map(Date.init(timeIntervalSince1970:))
                 let since = SlackWindow.start(now: now, lastRead: lastRead)
-                let messages = try await deps.slack.messages(channel: channel, people: people, since: since, now: now)
+                let messages = try await deps.slack.messages(channel: channel, from: posters, since: since, now: now)
                 posts.append((channel, messages))
                 try deps.state.setCursor(Cursor.slackRead(channel), String(Int64(now.timeIntervalSince1970)))
                 summary.slackConnected = true

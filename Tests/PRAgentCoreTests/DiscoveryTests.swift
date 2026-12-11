@@ -69,4 +69,12 @@ struct DiscoveryTests {
         #expect(Discovery.isListed(poster: "@carol", config: config))
         #expect(!Discovery.isListed(poster: "dave", config: config))
     }
+
+    @Test func test_isListed_anyoneMode_acceptsUnlistedPoster() {
+        var config = AgentConfig()
+        config.allowlist = ["U0000ALICE"]
+        #expect(!Discovery.isListed(poster: "U00000BOB", config: config))
+        config.reviewFrom = .anyone
+        #expect(Discovery.isListed(poster: "U00000BOB", config: config))
+    }
 }

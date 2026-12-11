@@ -30,7 +30,7 @@ public enum Discovery {
     }
 
     public static func isListed(poster: String, config: AgentConfig) -> Bool {
-        matches(poster, config.allowlist) || isAutoApprove(poster: poster, config: config)
+        config.reviewFrom == .anyone || matches(poster, config.allowlist) || isAutoApprove(poster: poster, config: config)
     }
 
     private static func matches(_ poster: String, _ people: [String]) -> Bool {
