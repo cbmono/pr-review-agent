@@ -1,13 +1,75 @@
 import Foundation
 
+/// Who the agent posts as: a login `gh` is logged in as, or whatever token an external command prints (for example a
+/// GitHub App installation token, so reviews come from the app's bot rather than from the user).
+public enum ReviewerIdentity: String, Codable, Equatable, Sendable {
+    case account, tokenCommand
+}
+
 public struct GitHubConfig: Codable, Equatable, Sendable {
+    /// The `gh` login the agent reviews as (account identity).
     public var user: String
-    public init(user: String = "") { self.user = user }
-    private enum CodingKeys: String, CodingKey { case user }
+    public var identity: ReviewerIdentity
+    /// Token-command identity: the executable that prints a token on stdout, and its arguments.
+    public var tokenCommand: String
+    public var tokenArguments: [String]
+    /// Token-command identity: the login the token posts as, e.g. `my-app[bot]`. Installation tokens cannot read it.
+    public var reviewerLogin: String
+    /// Token-command identity: the people behind the reviewer. Their PRs are reviewed, and a review they leave by
+    /// hand on someone else's PR stops the agent there, as the user's own does with the account identity.
+    public var ownerLogins: [String]
+
+    public init(
+        user: String = "", identity: ReviewerIdentity = .account, tokenCommand: String = "", tokenArguments: [String] = [],
+        reviewerLogin: String = "", ownerLogins: [String] = []
+    ) {
+        self.user = user
+        self.identity = identity
+        self.tokenCommand = tokenCommand
+        self.tokenArguments = tokenArguments
+        self.reviewerLogin = reviewerLogin
+        self.ownerLogins = ownerLogins
+    }
+
+    private enum CodingKeys: String, CodingKey { case user, identity, tokenCommand, tokenArguments, reviewerLogin, ownerLogins }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         user = try c.decodeIfPresent(String.self, forKey: .user) ?? ""
+        identity = try c.decodeIfPresent(ReviewerIdentity.self, forKey: .identity) ?? .account
+        tokenCommand = try c.decodeIfPresent(String.self, forKey: .tokenCommand) ?? ""
+        tokenArguments = try c.decodeIfPresent([String].self, forKey: .tokenArguments) ?? []
+        reviewerLogin = try c.decodeIfPresent(String.self, forKey: .reviewerLogin) ?? ""
+        ownerLogins = try c.decodeIfPresent([String].self, forKey: .ownerLogins) ?? []
     }
+
+    /// The login reviews, threads and approvals are posted as.
+    public var reviewer: String { identity == .account ? user : reviewerLogin }
+
+    /// One of the people behind a token-command reviewer. Always false for the account identity, where the reviewer
+    /// is the user.
+    public func isOwner(_ login: String) -> Bool {
+        identity == .tokenCommand && ownerLogins.contains { $0.caseInsensitiveCompare(login) == .orderedSame }
+    }
+
+    /// The token command, with the token-command identity only.
+    public var tokenCommandLine: TokenCommand? {
+        identity == .tokenCommand ? TokenCommand(path: tokenCommand, arguments: tokenArguments) : nil
+    }
+
+    /// What `GhGitHub` acts as.
+    public var ghIdentity: GitHubIdentity {
+        tokenCommandLine.map { .tokenCommand($0, login: reviewerLogin) } ?? .account(user: user)
+    }
+
+    public func expanded(home: String) -> GitHubConfig {
+        var c = self
+        c.tokenCommand = expandTilde(tokenCommand, home: home)
+        return c
+    }
+}
+
+func expandTilde(_ p: String, home: String) -> String {
+    p == "~" ? home : p.hasPrefix("~/") ? home + p.dropFirst() : p
 }
 
 public struct SlackConfig: Codable, Equatable, Sendable {
@@ -35,27 +97,32 @@ public struct ToolPaths: Codable, Equatable, Sendable {
     public var gh: String
     public var git: String
     public var claude: String
+    /// Passed to every claude run as `CLAUDE_CONFIG_DIR`, so reviews use their own Claude Code login; nil uses `~/.claude`.
+    public var claudeConfigDir: String?
 
-    public init(gh: String = "/opt/homebrew/bin/gh", git: String = "/usr/bin/git", claude: String = "~/.local/bin/claude") {
+    public init(gh: String = "/opt/homebrew/bin/gh", git: String = "/usr/bin/git", claude: String = "~/.local/bin/claude", claudeConfigDir: String? = nil) {
         self.gh = gh
         self.git = git
         self.claude = claude
+        self.claudeConfigDir = claudeConfigDir
     }
 
-    private enum CodingKeys: String, CodingKey { case gh, git, claude }
+    private enum CodingKeys: String, CodingKey { case gh, git, claude, claudeConfigDir }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         let def = ToolPaths()
         gh = try c.decodeIfPresent(String.self, forKey: .gh) ?? def.gh
         git = try c.decodeIfPresent(String.self, forKey: .git) ?? def.git
         claude = try c.decodeIfPresent(String.self, forKey: .claude) ?? def.claude
+        claudeConfigDir = try c.decodeIfPresent(String.self, forKey: .claudeConfigDir)
     }
 
+    /// Tildes expanded; an empty or blank config dir becomes nil.
     public func expanded(home: String) -> ToolPaths {
-        func expand(_ p: String) -> String {
-            p == "~" ? home : p.hasPrefix("~/") ? home + p.dropFirst() : p
-        }
-        return ToolPaths(gh: expand(gh), git: expand(git), claude: expand(claude))
+        let dir = claudeConfigDir?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ToolPaths(
+            gh: expandTilde(gh, home: home), git: expandTilde(git, home: home), claude: expandTilde(claude, home: home),
+            claudeConfigDir: dir.flatMap { $0.isEmpty ? nil : expandTilde($0, home: home) })
     }
 }
 
@@ -214,13 +281,14 @@ public struct AgentConfig: Codable, Equatable, Sendable {
         isBotLogin(login) || botLogins.contains { $0.caseInsensitiveCompare(login) == .orderedSame }
     }
 
-    /// Missing file yields defaults. Tool paths are tilde-expanded against `home`.
+    /// Missing file yields defaults. Tool paths and the token command are tilde-expanded against `home`.
     public static func load(from url: URL, home: String) throws -> AgentConfig {
         var config = AgentConfig()
         if FileManager.default.fileExists(atPath: url.path) {
             config = try JSONDecoder().decode(AgentConfig.self, from: Data(contentsOf: url))
         }
         config.tools = config.tools.expanded(home: home)
+        config.github = config.github.expanded(home: home)
         return config
     }
 

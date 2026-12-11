@@ -64,10 +64,14 @@ public func decide(_ i: DecisionInput) -> Decision {
     let record = i.record, snap = i.snapshot
     if snap.lifecycle != .open { return .close(merged: snap.lifecycle == .merged) }
     if record.state == .handsOff || record.state == .closed { return .ignore }
-    // GitHub refuses reviews on your own PR; a review would fail after the Claude run every tick.
+    // GitHub refuses reviews on your own PR; a review would fail after the Claude run every tick. A token-command
+    // reviewer's owners are other people: their PRs are reviewed.
     if isViewer(snap.author, i.viewer) { return .ignore }
     if snap.isDraft || !(record.isAddedByHand || Discovery.isListed(poster: record.author, config: i.config)) { return .ignore }
-    if snap.reviews.contains(where: { isViewer($0.author, i.viewer) && !i.ownReviewIds.contains($0.id) && $0.state != .pending }) {
+    if snap.reviews.contains(where: {
+        isHandReviewer($0.author, viewer: i.viewer, prAuthor: snap.author, config: i.config)
+            && !i.ownReviewIds.contains($0.id) && $0.state != .pending
+    }) {
         return .handsOff
     }
     // Pending until the agent approves after the reopen.
@@ -104,6 +108,13 @@ private func isViewer(_ login: String, _ viewer: String) -> Bool {
     login.caseInsensitiveCompare(viewer) == .orderedSame
 }
 
+/// Whose reviews count as the user's own when the agent did not post them (hand reviews: hands off): the reviewer
+/// identity, and with a token command the people behind it, except on their own PR, where a review is the author
+/// answering threads.
+func isHandReviewer(_ login: String, viewer: String, prAuthor: String, config: AgentConfig) -> Bool {
+    isViewer(login, viewer) || (config.github.isOwner(login) && !isViewer(login, prAuthor))
+}
+
 /// GitHub's GraphQL `login` drops the `[bot]` suffix for apps, so the common review bots are also named.
 private let knownBots: Set<String> = ["coderabbitai", "github-actions", "dependabot"]
 
@@ -119,7 +130,7 @@ private func otherApprover(_ i: DecisionInput) -> String? {
     var latest: [String: ReviewInfo] = [:]
     // COMMENTED and PENDING never override an earlier approval (GitHub's latest opinionated review).
     let opinionated: Set<ReviewState> = [.approved, .changesRequested, .dismissed]
-    for r in reviews where !isViewer(r.author, i.viewer) && !r.authorIsBot
+    for r in reviews where !isHandReviewer(r.author, viewer: i.viewer, prAuthor: i.snapshot.author, config: i.config) && !r.authorIsBot
         && !i.config.isBot(r.author) && opinionated.contains(r.state) {
         let key = r.author.lowercased()
         if let seen = latest[key], (seen.submittedAt ?? .distantPast) > (r.submittedAt ?? .distantPast) { continue }

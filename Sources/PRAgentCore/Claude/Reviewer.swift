@@ -165,13 +165,19 @@ public struct OrgSearch: Sendable {
     public var serverPath: String
     public var ghPath: String
     public var orgs: [String]
+    /// The reviewer's token command; the server runs it for its own token. nil leaves gh on its active account.
+    public var tokenCommand: TokenCommand?
 
-    public init(serverPath: String, ghPath: String, orgs: [String]) {
-        self.serverPath = serverPath; self.ghPath = ghPath; self.orgs = orgs
+    public init(serverPath: String, ghPath: String, orgs: [String], tokenCommand: TokenCommand? = nil) {
+        self.serverPath = serverPath; self.ghPath = ghPath; self.orgs = orgs; self.tokenCommand = tokenCommand
     }
 
+    /// Never carries a token: the config is a command-line argument, visible to every process.
     var mcpConfig: String {
-        let args = ["--gh", ghPath] + orgs.flatMap { ["--owner", $0] }
+        var args = ["--gh", ghPath] + orgs.flatMap { ["--owner", $0] }
+        if let tokenCommand {
+            args += ["--token-command", tokenCommand.path] + tokenCommand.arguments.flatMap { ["--token-arg", $0] }
+        }
         let config: [String: Any] = ["mcpServers": ["org": ["type": "stdio", "command": serverPath, "args": args]]]
         let data = (try? JSONSerialization.data(withJSONObject: config, options: [.sortedKeys])) ?? Data()
         return String(decoding: data, as: UTF8.self)

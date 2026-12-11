@@ -43,10 +43,15 @@ public struct HealthChecker: Sendable {
     let claude: ClaudeRunning
     let slack: SlackAPI
     let jira: JiraAPI?
+    let directoryExists: @Sendable (String) -> Bool
 
     public init(
         runner: CommandRunning, config: AgentConfig, env: [String: String], claude: ClaudeRunning, slack: SlackAPI,
-        jira: JiraAPI? = nil
+        jira: JiraAPI? = nil,
+        directoryExists: @escaping @Sendable (String) -> Bool = { path in
+            var isDir: ObjCBool = false
+            return FileManager.default.fileExists(atPath: path, isDirectory: &isDir) && isDir.boolValue
+        }
     ) {
         self.runner = runner
         self.config = config
@@ -54,6 +59,7 @@ public struct HealthChecker: Sendable {
         self.claude = claude
         self.slack = slack
         self.jira = jira
+        self.directoryExists = directoryExists
     }
 
     public func run(now: Date) async -> HealthReport {
@@ -79,6 +85,7 @@ public struct HealthChecker: Sendable {
     }
 
     private func checkGH() async -> CheckLine {
+        if config.github.identity == .tokenCommand { return await checkTokenCommand() }
         let user = config.github.user
         do {
             let r = try await runner.run(config.tools.gh, ["auth", "token", "--user", user, "--hostname", "github.com"], cwd: nil, environment: env, stdin: nil, timeout: .seconds(20))
@@ -90,7 +97,28 @@ public struct HealthChecker: Sendable {
         }
     }
 
+    /// Runs the command, then has GitHub read the token back: a cheap call any valid token may make.
+    private func checkTokenCommand() async -> CheckLine {
+        let github = GhGitHub(runner: runner, ghPath: config.tools.gh, identity: config.github.ghIdentity, baseEnv: env)
+        do {
+            var tokenEnv = env
+            tokenEnv["GH_TOKEN"] = try await github.token()
+            let r = try await runner.run(config.tools.gh, ["api", "rate_limit", "--jq", ".rate.limit"], cwd: nil, environment: tokenEnv, stdin: nil, timeout: .seconds(20))
+            if r.exitCode == 0 { return CheckLine(ok: true, detail: "token command works; posts as \(config.github.reviewerLogin)") }
+            let first = r.stderr.split(whereSeparator: \.isNewline).first.map(String.init) ?? "gh exited with \(r.exitCode)"
+            return CheckLine(ok: false, detail: "GitHub refused the token: \(first)")
+        } catch GitHubError.auth(let message) {
+            return CheckLine(ok: false, detail: message)
+        } catch {
+            return CheckLine(ok: false, detail: "\(error)")
+        }
+    }
+
     private func checkClaude() async -> CheckLine {
+        // Whether that account is logged in only a run can tell; a missing directory means it never was.
+        if let dir = config.tools.claudeConfigDir, !directoryExists(dir) {
+            return CheckLine(ok: false, detail: "\(dir) not found: run CLAUDE_CONFIG_DIR=\(dir) claude, then /login")
+        }
         let inv = ClaudeInvocation(
             prompt: "Return ok true.",
             schema: #"{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"]}"#,

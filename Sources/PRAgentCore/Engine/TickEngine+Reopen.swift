@@ -57,12 +57,13 @@ extension TickEngine {
         return errors
     }
 
-    /// Records the viewer's reviews the agent did not post as the user's own, so the next run does not mark the PR
-    /// hands off again.
-    func adoptHandReviews(_ key: PRKey, _ snapshot: PRSnapshot, viewer: String) throws {
+    /// Records the hand reviews (the viewer's, or an owner's, see `isHandReviewer`) the agent did not post as the
+    /// user's own, so the next run does not mark the PR hands off again.
+    func adoptHandReviews(_ key: PRKey, _ snapshot: PRSnapshot, viewer: String, config: AgentConfig) throws {
         let known = try deps.state.ownReviewIds(key)
         for review in snapshot.reviews
-        where review.author.caseInsensitiveCompare(viewer) == .orderedSame && !known.contains(review.id) {
+        where isHandReviewer(review.author, viewer: viewer, prAuthor: snapshot.author, config: config)
+            && !known.contains(review.id) {
             let event: ReviewEvent
             switch review.state {
             case .approved: event = .approve
