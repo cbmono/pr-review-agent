@@ -73,7 +73,7 @@ public actor TickEngine {
     private var cleanedUp = false
     /// Per Slack window (reset at the next 05:00): links that are not found or forbidden, and what was already reported.
     private var window: Date?
-    private var unreadable: Set<PRKey> = []
+    var unreadable: Set<PRKey> = []
     private var reportedReadFailures: Set<PRKey> = []
     private var reportedReactions: Set<String> = []
     /// Change fingerprints of the active PRs, from the last probe; quick checks read only the PRs whose print moved.
@@ -248,7 +248,13 @@ public actor TickEngine {
                 let lastRead = try deps.state.cursor(Cursor.slackRead(channel))
                     .flatMap(TimeInterval.init).map(Date.init(timeIntervalSince1970:))
                 let since = SlackWindow.start(now: now, lastRead: lastRead)
-                let messages = try await deps.slack.messages(channel: channel, from: posters, since: since, now: now)
+                var messages = try await deps.slack.messages(channel: channel, from: posters, since: since, now: now)
+                if posters == .anyone, config.autoApprove.enabled, !config.autoApprove.people.isEmpty {
+                    // The unfiltered search trusts the model for each author: only a from:-filtered search proves an auto-approve poster.
+                    let confirmed = try await deps.slack.messages(channel: channel, from: .people(config.autoApprove.people), since: since, now: now)
+                    let stamps = Set(confirmed.map(\.ts))
+                    messages = messages.filter { !Discovery.isAutoApprove(poster: $0.poster, config: config) && !stamps.contains($0.ts) } + confirmed
+                }
                 posts.append((channel, messages))
                 try deps.state.setCursor(Cursor.slackRead(channel), String(Int64(now.timeIntervalSince1970)))
                 summary.slackConnected = true
@@ -414,6 +420,8 @@ enum Cursor {
     static let jiraMissed = "jira_missed"
     /// A Slack post someone else marked with 👀 before the agent took it; value: that person's member ID.
     static func claimed(channel: String, ts: String) -> String { "claimed:\(channel):\(ts)" }
+    /// Epoch seconds a post was last found unclaimed; it is not looked up again for `TickEngine.claimRecheck`.
+    static func eyesChecked(channel: String, ts: String) -> String { "eyes_checked:\(channel):\(ts)" }
     /// Head SHA already checked for touching a stuck thread's file.
     static func stuckChecked(_ key: PRKey) -> String { "stuck_checked:\(key.id)" }
     /// Review rounds with new commits since the first review, Resume or Re-review.

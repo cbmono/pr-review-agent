@@ -1203,4 +1203,54 @@ struct TickEngineTests {
         #expect(names.filter { $0 == "eyes" }.count == 1)
         #expect(names.contains("comments-added"))
     }
+
+    @Test func test_eyesLookupFails_keepsHeldPostsInTheSlackWindow() async throws {
+        let h = try EngineHarness.make()
+        h.post()
+        h.open()
+        h.slack.eyesError = .failed("boom")
+        h.advance(3600)
+        _ = await h.tick()
+        let lastRead = try #require(try h.state.cursor("slack_read:C1").flatMap { Double($0) })
+        #expect(lastRead <= 1_800_000_000.0001)
+    }
+
+    @Test func test_postWhosePRNeverGetsARecord_isNotCheckedEveryTick() async throws {
+        let h = try EngineHarness.make()
+        h.post()
+        h.open()
+        h.github.snapshots[key]?.isDraft = true
+        _ = await h.tick()
+        h.advance(300)
+        _ = await h.tick()
+        #expect(try h.state.record(key) == nil)
+        #expect(h.slack.eyesCalls == 1)
+    }
+
+    @Test func test_usageLimitHitBeforeTheRecord_leavesThePostForTheNextClaimCheck() async throws {
+        let h = try EngineHarness.make()
+        h.post()
+        h.open()
+        h.reviewer.reviews = [FakeReviewer.approve]
+        let until = String(Int(h.now.timeIntervalSince1970) + 1800)
+        h.slack.onEyes = { [state = h.state] in try? state.setCursor("usage_limited_until", until) }
+        _ = await h.tick()
+        #expect(try h.state.record(key) == nil)
+        h.slack.onEyes = nil
+        h.advance(1900)
+        _ = await h.tick()
+        #expect(h.slack.eyesCalls == 2)
+        #expect(try h.state.record(key) != nil)
+    }
+
+    @Test func test_anyoneMode_autoApprovesOnlyPostsTheFilteredSearchConfirms() async throws {
+        var h = try EngineHarness.make()
+        h.config.reviewFrom = .anyone
+        h.config.autoApprove = AutoApproveConfig(enabled: true, people: ["U0000CAROL"])
+        h.open()
+        h.slack.anyoneMessages = [SlackMessage(ts: "1800000000.000100", poster: "U0000CAROL", text: "https://github.com/acme/monorepo/pull/1")]
+        _ = await h.tick()
+        #expect(h.github.submitted.isEmpty)
+        #expect(try h.state.record(key) == nil)
+    }
 }

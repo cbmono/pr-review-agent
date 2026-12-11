@@ -41,6 +41,7 @@ final class FakeSlack: SlackAPI, @unchecked Sendable {
         if case .people(let p) = posters { people = p } else { people = [] }
         lock.withLock { _messagesCalls.append((channel, people, since)); _posters.append(posters) }
         if let error { throw error }
+        if posters == .anyone, let anyoneMessages { return anyoneMessages }
         return messages
     }
 
@@ -65,7 +66,24 @@ final class FakeSlack: SlackAPI, @unchecked Sendable {
     }
     var reactorsCalls: Int { lock.withLock { _reactorsCalls } }
 
+    private var _eyesCalls = 0
+    private var _onEyes: (() -> Void)?
+    private var _anyoneMessages: [SlackMessage]?
+    var eyesCalls: Int { lock.withLock { _eyesCalls } }
+    /// Runs inside each `eyes` call, e.g. to hit a usage limit mid-tick.
+    var onEyes: (() -> Void)? {
+        get { lock.withLock { _onEyes } }
+        set { lock.withLock { _onEyes = newValue } }
+    }
+    /// Returned instead of `messages` for `.anyone` reads when set.
+    var anyoneMessages: [SlackMessage]? {
+        get { lock.withLock { _anyoneMessages } }
+        set { lock.withLock { _anyoneMessages = newValue } }
+    }
+
     func eyes(channel: String, since: Date, now: Date) async throws -> EyesReport {
+        lock.withLock { _eyesCalls += 1 }
+        onEyes?()
         if let eyesError { throw eyesError }
         return eyesReport
     }

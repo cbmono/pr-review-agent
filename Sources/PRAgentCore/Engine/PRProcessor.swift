@@ -135,6 +135,12 @@ struct PRProcessor: Sendable {
             }
         } else {
             guard let candidate, Discovery.isEligible(snapshot) else { return }
+            if let until = try usageLimitedUntil(), now < until {
+                // No record while Claude waits: the post stays new, so its :eyes: check runs again once Claude is back.
+                try deps.state.setCursor(Cursor.eyesChecked(channel: candidate.slackChannel, ts: candidate.slackTs), nil)
+                deps.log?.info("\(key.id) waits for Claude before it is taken")
+                return
+            }
             record = try deps.state.upsertDiscovered(candidate, title: snapshot.title, author: candidate.poster, displayAuthor: snapshot.author, at: now)
             deps.log?.info("\(key.id) discovered in \(candidate.slackChannel) at \(candidate.slackTs)")
         }
