@@ -44,6 +44,38 @@ final class FakeSlack: SlackAPI, @unchecked Sendable {
         return messages
     }
 
+    private var _eyesReport = EyesReport()
+    private var _eyesError: SlackError?
+    private var _reactorIDs: [String: [String]] = [:]
+    private var _reactorsCalls = 0
+    /// What `eyes` returns for every channel.
+    var eyesReport: EyesReport {
+        get { lock.withLock { _eyesReport } }
+        set { lock.withLock { _eyesReport = newValue } }
+    }
+    /// Thrown by `eyes` and `reactors`.
+    var eyesError: SlackError? {
+        get { lock.withLock { _eyesError } }
+        set { lock.withLock { _eyesError = newValue } }
+    }
+    /// Who reacted, by post ts.
+    var reactorIDs: [String: [String]] {
+        get { lock.withLock { _reactorIDs } }
+        set { lock.withLock { _reactorIDs = newValue } }
+    }
+    var reactorsCalls: Int { lock.withLock { _reactorsCalls } }
+
+    func eyes(channel: String, since: Date, now: Date) async throws -> EyesReport {
+        if let eyesError { throw eyesError }
+        return eyesReport
+    }
+
+    func reactors(channel: String, ts: String, emoji: String) async throws -> [String] {
+        lock.withLock { _reactorsCalls += 1 }
+        if let eyesError { throw eyesError }
+        return reactorIDs[ts] ?? []
+    }
+
     func react(channel: String, ts: String, name: String) async throws {
         lock.withLock { _reactAttempts += 1 }
         if let error = reactError ?? error { throw error }

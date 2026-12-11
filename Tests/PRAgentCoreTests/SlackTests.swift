@@ -401,6 +401,24 @@ struct SlackTests {
         #expect(!prompt.contains("from:<@"))
         #expect(got.map(\.poster) == ["U0000CAROL"])
     }
+
+    @Test func test_eyes_searchesHasAndHasMy_perDay() async throws {
+        let fake = FakeClaude()
+        fake.responses = reply(#"{"ok":true,"all":["1.1","2.2"],"mine":["2.2"]}"#)
+        let got = try await slack(fake).eyes(channel: "C1", since: since, now: now)
+        #expect(got == EyesReport(all: ["1.1", "2.2"], mine: ["2.2"]))
+        let prompt = try #require(fake.invocations.first?.prompt)
+        #expect(prompt.contains("in:<#C1> has::eyes: on:"))
+        #expect(prompt.contains("in:<#C1> hasmy::eyes: on:"))
+    }
+
+    @Test func test_reactors_readsWhoReacted_withGetReactionsTool() async throws {
+        let fake = FakeClaude()
+        fake.responses = reply(#"{"ok":true,"users":["U00000BOB","not-an-id"]}"#)
+        let got = try await slack(fake).reactors(channel: "C1", ts: "1.1", emoji: "eyes")
+        #expect(got == ["U00000BOB"])
+        #expect(fake.invocations.first?.allowedTools.contains("mcp__test__slack_get_reactions") == true)
+    }
 }
 
 /// Records the waits a ClaudeSlack asks for instead of sleeping.

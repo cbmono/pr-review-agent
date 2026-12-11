@@ -28,6 +28,19 @@ public enum SlackReaction {
     public static let approved = "white_check_mark"
     /// The agent requested changes on a PR linked from the post.
     public static let changesRequested = "speech_balloon"
+    /// Someone is reviewing the post's PRs; agents skip posts another person marked.
+    public static let reviewing = "eyes"
+}
+
+/// Timestamps of a channel's posts that carry 👀, and of those carrying 👀 from the Slack account the tools act as.
+public struct EyesReport: Equatable, Sendable {
+    public var all: Set<String>
+    public var mine: Set<String>
+
+    public init(all: Set<String> = [], mine: Set<String> = []) {
+        self.all = all
+        self.mine = mine
+    }
 }
 
 /// Whose posts a channel read returns.
@@ -42,6 +55,10 @@ public protocol SlackAPI: Sendable {
     /// Posts by `posters` in `channel` from `since` to `now` that link to GitHub, oldest first.
     func messages(channel: String, from posters: Posters, since: Date, now: Date) async throws -> [SlackMessage]
     func react(channel: String, ts: String, name: String) async throws
+    /// Posts in `channel` from `since` to `now` with a 👀, and those with your 👀.
+    func eyes(channel: String, since: Date, now: Date) async throws -> EyesReport
+    /// Member IDs that reacted to the post with `emoji`.
+    func reactors(channel: String, ts: String, emoji: String) async throws -> [String]
 }
 
 extension SlackAPI {

@@ -1135,4 +1135,58 @@ struct TickEngineTests {
         #expect(await h.engine.quickCheck(config: h.config).skipped)
         #expect(h.github.snapshotCalls.count == snapshots)
     }
+
+    @Test func test_postWithSomeoneElsesEyes_isSkipped_andRememberedWithoutAnotherLookup() async throws {
+        let h = try EngineHarness.make()
+        h.post()
+        h.open()
+        h.reviewer.reviews = [FakeReviewer.approve]
+        let ts = "1800000000.000100"
+        h.slack.eyesReport = EyesReport(all: [ts], mine: [])
+        h.slack.reactorIDs = [ts: ["U00000BOB"]]
+        let first = await h.tick()
+        #expect(first.claudeRuns == 0)
+        #expect(try h.state.record(key) == nil)
+        #expect(try h.state.cursor("claimed:C1:\(ts)") == "U00000BOB")
+        h.advance(300)
+        _ = await h.tick()
+        #expect(h.slack.reactorsCalls == 1)
+        #expect(try h.state.record(key) == nil)
+    }
+
+    @Test func test_postWithOnlyMyEyesOrPostersEyes_isReviewed() async throws {
+        let ts = "1800000000.000100"
+        let mine = try EngineHarness.make()
+        mine.post()
+        mine.open()
+        mine.reviewer.reviews = [FakeReviewer.approve]
+        mine.slack.eyesReport = EyesReport(all: [ts], mine: [ts])
+        _ = await mine.tick()
+        #expect(try mine.state.record(key) != nil)
+        #expect(mine.slack.reactorsCalls == 0)
+
+        let poster = try EngineHarness.make()
+        poster.post()
+        poster.open()
+        poster.reviewer.reviews = [FakeReviewer.approve]
+        poster.slack.eyesReport = EyesReport(all: [ts], mine: [])
+        poster.slack.reactorIDs = [ts: [EngineHarness.alice]]
+        _ = await poster.tick()
+        #expect(try poster.state.record(key) != nil)
+        #expect(poster.slack.reactorsCalls == 1)
+    }
+
+    @Test func test_eyesLookupFails_postWaitsForNextTick() async throws {
+        let h = try EngineHarness.make()
+        h.post()
+        h.open()
+        h.reviewer.reviews = [FakeReviewer.approve]
+        h.slack.eyesError = .failed("boom")
+        _ = await h.tick()
+        #expect(try h.state.record(key) == nil)
+        h.slack.eyesError = nil
+        h.advance(300)
+        _ = await h.tick()
+        #expect(try h.state.record(key) != nil)
+    }
 }

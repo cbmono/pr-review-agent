@@ -130,7 +130,7 @@ public actor TickEngine {
             // Before any PR is read, so a change made while this tick runs shows in the next quick check.
             await takePrints()
             summary.errors += await reopenReRequested(viewer: viewer, config: config)
-            let posts = await readSlack(config, &summary)
+            let posts = await dropClaimed(await readSlack(config, &summary), config: config, summary: &summary)
             var adopted: [PRKey] = []
             let work = try workList(posts: posts, config: config, adopted: &adopted)
             summary.prsSeen = work.count
@@ -412,6 +412,8 @@ enum Cursor {
     static let jiraDownSince = "jira_down_since"
     /// Reviews run without their ticket since `jiraDownSince`.
     static let jiraMissed = "jira_missed"
+    /// A Slack post someone else marked with 👀 before the agent took it; value: that person's member ID.
+    static func claimed(channel: String, ts: String) -> String { "claimed:\(channel):\(ts)" }
     /// Head SHA already checked for touching a stuck thread's file.
     static func stuckChecked(_ key: PRKey) -> String { "stuck_checked:\(key.id)" }
     /// Review rounds with new commits since the first review, Resume or Re-review.
