@@ -137,7 +137,7 @@ struct SubmitRecoveryTests {
         #expect(r.approvedBy == .agent)
         #expect(h.github.submitted.map(\.2) == [.approve])
         #expect(try h.state.ownReviewIds(key) == [1000])
-        #expect(h.slack.reactions.map(\.1) == [ts])
+        #expect(h.slack.reactions.map(\.1) == [ts, ts])
     }
 
     @Test func test_viewerReviewOlderThanIntent_isNotAdopted() async throws {

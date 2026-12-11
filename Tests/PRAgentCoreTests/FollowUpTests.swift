@@ -98,8 +98,8 @@ struct FollowUpTests {
         #expect(runs.last?.string("head_sha") == "h2")
         #expect(runs.last?.string("verdict") == "approve")
         #expect(try h.events("resolve").map { $0.string("target") } == ["T1001", "T1002"])
-        #expect(h.slack.reactions.map(\.2) == ["speech_balloon", "white_check_mark"])
-        #expect(h.slack.reactions.map(\.1) == [ts, ts])
+        #expect(h.slack.reactions.map(\.2) == ["eyes", "comments-added", "white_check_mark"])
+        #expect(h.slack.reactions.map(\.1) == [ts, ts, ts])
         #expect(h.repos.released.count == 2)
         let input = try #require(h.reviewer.followUpInputs.first)
         #expect(input.openThreads.map(\.nodeId) == ["T1001", "T1002"])
@@ -251,7 +251,7 @@ struct FollowUpTests {
         let runs = try h.runs()
         #expect(findings.last?.int("run_id") == runs.last?.int("id"))
         // The second round's changes request does not add 💬 again.
-        #expect(h.slack.reactions.map(\.2) == ["speech_balloon"])
+        #expect(h.slack.reactions.map(\.2) == ["eyes", "comments-added"])
     }
 
     @Test func test_newFindingOutsidePRDiff_isDropped() async throws {
@@ -496,7 +496,7 @@ struct FollowUpTests {
         _ = await h.tick()
         #expect(try h.state.records(slackChannel: "C1", ts: ts).map(\.state) == [.changesRequested, .changesRequested])
         // One 💬 for the post, however many of its PRs get changes requested.
-        #expect(h.slack.reactions.map(\.2) == ["speech_balloon"])
+        #expect(h.slack.reactions.map(\.2) == ["eyes", "comments-added"])
 
         h.advance(300)
         try authorResolveAll(h, key)
@@ -504,7 +504,7 @@ struct FollowUpTests {
         _ = await h.tick()
         #expect(try h.state.record(key)?.state == .approved)
         #expect(try h.state.record(key2)?.state == .changesRequested)
-        #expect(h.slack.reactions.map(\.2) == ["speech_balloon"])
+        #expect(h.slack.reactions.map(\.2) == ["eyes", "comments-added"])
 
         h.advance(300)
         try authorResolveAll(h, key2)
@@ -515,8 +515,8 @@ struct FollowUpTests {
 
         #expect(try h.state.record(key2)?.state == .approved)
         // Slack tools cannot remove a reaction: 💬 stays and ✅ joins it.
-        #expect(h.slack.reactions.map(\.2) == ["speech_balloon", "white_check_mark"])
-        #expect(h.slack.reactions.map(\.1) == [ts, ts])
+        #expect(h.slack.reactions.map(\.2) == ["eyes", "comments-added", "white_check_mark"])
+        #expect(h.slack.reactions.map(\.1) == [ts, ts, ts])
         #expect(h.github.submitted.map(\.2).filter { $0 == .approve }.count == 2)
     }
 

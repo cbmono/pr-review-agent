@@ -211,6 +211,7 @@ struct PRProcessor: Sendable {
             return
         }
         if try await roundCapReached(&record, config: config) { return }
+        await reactOnce(record, emoji: SlackReaction.reviewing, mode: config.mode)
         let ticket = await ticket(record.key, snapshot)
         let step: PipelineStep
         do {
@@ -311,7 +312,7 @@ struct PRProcessor: Sendable {
         }
         record.state = .changesRequested
         try deps.state.save(record)
-        await reactChangesRequested(record, mode: config.mode)
+        await reactOnce(record, emoji: SlackReaction.changesRequested, mode: config.mode)
     }
 
     static func settled(_ thread: ThreadRecord) -> SettledThread {
@@ -327,20 +328,20 @@ struct PRProcessor: Sendable {
             resolution: suggestion ? .suggestion : nil, resolvedAt: suggestion ? at : nil)
     }
 
-    /// 💬 on the Slack post once the agent requests changes on any PR linked from it.
-    /// Best effort: a failure is logged, never fails the review, and the next round that requests changes tries again.
-    func reactChangesRequested(_ record: PRRecord, mode: Mode) async {
+    /// `emoji` on the PR's Slack post, once per post: 👀 when a review starts, `:comments-added:` when it requests changes.
+    /// Best effort: a failure is logged, never fails the review, and the next round tries again.
+    func reactOnce(_ record: PRRecord, emoji: String, mode: Mode) async {
         guard !record.isAddedByHand else { return }
-        let channel = record.slackChannel, ts = record.slackTs, emoji = SlackReaction.changesRequested
+        let channel = record.slackChannel, ts = record.slackTs
         let claim = "\(channel):\(ts):\(emoji)"
         do {
             guard try !deps.history.reactionDone(channel: channel, ts: ts, emoji: emoji), reactions.claim(claim) else { return }
             defer { reactions.release(claim) }
             try await deps.writer.react(record.key, channel: channel, ts: ts, emoji: emoji, mode: mode)
         } catch SlackError.usageLimit {
-            deps.log?.info("\(record.key.id) comment reaction skipped: usage limit")
+            deps.log?.info("\(record.key.id) :\(emoji): reaction skipped: usage limit")
         } catch {
-            deps.log?.error("\(record.key.id) comment reaction on \(channel):\(ts): \(error)")
+            deps.log?.error("\(record.key.id) :\(emoji): reaction on \(channel):\(ts): \(error)")
         }
     }
 

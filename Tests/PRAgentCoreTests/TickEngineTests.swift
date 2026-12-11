@@ -56,8 +56,8 @@ struct TickEngineTests {
         #expect(try h.runs().count == 1)
         #expect(try h.runs().first?.string("verdict") == "approve")
         #expect(h.reviewer.reviewCalls == 1)
-        #expect(h.slack.reactions.map(\.1) == [ts])
-        #expect(h.slack.reactions.map(\.2) == ["white_check_mark"])
+        #expect(h.slack.reactions.map(\.1) == [ts, ts])
+        #expect(h.slack.reactions.map(\.2) == ["eyes", "white_check_mark"])
     }
 
     @Test func test_newPR_withFindings_requestsChanges() async throws {
@@ -88,7 +88,7 @@ struct TickEngineTests {
         #expect(findings.map { $0.int("posted") } == [1, 1])
         #expect(findings.map { $0.string("thread_node_id") } == ["T1001", "T1002"])
         #expect(h.repos.released.count == 1)
-        #expect(h.slack.reactions.map(\.2) == ["speech_balloon"])
+        #expect(h.slack.reactions.map(\.2) == ["eyes", "comments-added"])
         // The tick's read plus the writer's thread mapping; root comment ids come from the submit itself.
         #expect(h.github.snapshotCalls.count == 2)
     }
@@ -510,13 +510,13 @@ struct TickEngineTests {
         let limited = await h.tick()
         #expect(try h.state.record(key)?.state == .approved)
         #expect(limited.errors.isEmpty)
-        #expect(h.slack.reactAttempts == 0)
-        #expect(try h.events("reaction").map { $0.string("result")?.hasPrefix("failed:") } == [true])
+        #expect(h.slack.reactAttempts == 1)
+        #expect(try h.events("reaction").map { $0.string("result")?.hasPrefix("failed:") } == [false, true])
 
         h.advance(1800)
         let after = await h.tick()
         #expect(after.errors.isEmpty)
-        #expect(h.slack.reactions.map(\.1) == [ts])
+        #expect(h.slack.reactions.map(\.1) == [ts, ts])
     }
 
     @Test func test_overlappingTick_isSkipped() async throws {
@@ -1188,5 +1188,19 @@ struct TickEngineTests {
         h.advance(300)
         _ = await h.tick()
         #expect(try h.state.record(key) != nil)
+    }
+
+    @Test func test_firstReview_marksPostWithEyesOnce() async throws {
+        let h = try EngineHarness.make()
+        let key2 = PRKey(owner: "acme", repo: "monorepo", number: 2)
+        h.post([key, key2])
+        h.open()
+        h.open(key2)
+        h.reviewer.reviews = [FakeReviewer.changes([f1]), FakeReviewer.changes([f2])]
+        _ = await h.tick()
+        let names = h.slack.reactions.map(\.2)
+        #expect(names.first == "eyes")
+        #expect(names.filter { $0 == "eyes" }.count == 1)
+        #expect(names.contains("comments-added"))
     }
 }

@@ -25,7 +25,7 @@ struct SuggestionTests {
         let threads = try h.state.threads(for: key)
         #expect(threads.map(\.status) == [.resolved] && threads.map(\.resolution) == [.suggestion])
         #expect(try h.state.ownReviews(key).map(\.event) == [.comment])
-        #expect(h.slack.reactions.isEmpty)
+        #expect(h.slack.reactions.map(\.2) == ["eyes"])
 
         h.advance(300)
         _ = await h.tick()
@@ -48,7 +48,7 @@ struct SuggestionTests {
         let threads = try h.state.threads(for: key).sorted { $0.line < $1.line }
         #expect(threads.map(\.status) == [.open, .resolved])
         #expect(threads.map(\.resolution) == [nil, .suggestion])
-        #expect(h.slack.reactions.map(\.2) == ["speech_balloon"])
+        #expect(h.slack.reactions.map(\.2) == ["eyes", "comments-added"])
     }
 
     /// GitHub listed the suggestion's thread under a comment id the submit did not report, so no node id was stored.

@@ -10,8 +10,10 @@ It acts as your own GitHub account, so its reviews and approvals are yours. Run 
 
 Every few minutes (5 by default) the agent runs one pass:
 
-1. **Find PRs.** Reads the configured Slack channels for posts by allowlisted people and pulls out the GitHub PR
-   links in your orgs. A PR can also be added by link from the menu.
+1. **Find PRs.** Reads the configured Slack channels for posts by allowlisted people, or by anyone when
+   Settings says so, and pulls out the GitHub PR links in your orgs. A PR can also be added by link from the menu.
+   A post someone else already marked with :eyes: is skipped, so several people can run the agent on one channel
+   without reviewing the same PR twice.
 2. **Decide.** A pure rule chain picks one step per PR from GitHub's state: review, follow up, approve, close,
    escalate to you, or leave alone. Your own PRs, drafts, PRs someone else already approved, and PRs you reviewed
    by hand are left alone. Approvals by listed bot accounts do not count.
@@ -25,6 +27,9 @@ Every few minutes (5 by default) the agent runs one pass:
 5. **Follow up.** On new commits or replies, judges each open thread (fixed, open, deferred, disputed), resolves
    or reopens threads, answers questions in them, and approves when nothing blocks. Disputes and other cases that
    need a person become menu notifications for you.
+
+On the Slack post the agent adds :eyes: when it starts reviewing, `:comments-added:` when it requests changes,
+and ✅ once every PR in the post is approved.
 
 Claude only judges; the program does every write. State lives in SQLite, so a restart or crash mid-run neither
 loses a review nor posts one twice.
@@ -53,7 +58,8 @@ open dist/PRReviewAgent.app
 On first launch open **Settings** and fill in:
 
 - **GitHub:** your login, the orgs to review in, and bot accounts whose approvals do not count
-- **Slack:** the channels to read and the people whose posts count (member IDs, mentions or profile links)
+- **Slack:** the channels to read, and whose posts count: the allowlist (member IDs, mentions or profile links) or
+  anyone in the channels
 - **Review areas:** Off, Comment or Block per area
 - **Mode:** `dry-run` (reviews and records everything, posts nothing) or `live`
 

@@ -22,12 +22,12 @@ public enum SlackError: Error, Equatable {
     case offline(String)
 }
 
-/// Reactions the agent puts on a PR's Slack post. Slack tools cannot remove one, so 💬 stays after ✅.
+/// Reactions the agent puts on a PR's Slack post. Slack tools cannot remove one, so 👀 and `:comments-added:` stay after ✅.
 public enum SlackReaction {
     /// Every PR linked from the post is approved.
     public static let approved = "white_check_mark"
     /// The agent requested changes on a PR linked from the post.
-    public static let changesRequested = "speech_balloon"
+    public static let changesRequested = "comments-added"
     /// Someone is reviewing the post's PRs; agents skip posts another person marked.
     public static let reviewing = "eyes"
 }
