@@ -36,10 +36,27 @@ struct LearningStoreTests {
         #expect(l.suffix(10).map(\.text) == (2...11).reversed().map { "global fact \($0)" })
     }
 
-    @Test func test_text_trimmedAndCutTo300() throws {
+    @Test func test_text_trimmedAndKeptWhole_upTo600() throws {
         let s = try store()
         let id = try s.add(scope: "acme/monorepo", text: "  " + String(repeating: "x", count: 400) + " ", area: nil, source: source())
-        #expect(try s.all().first { $0.id == id }?.text.count == 300)
+        #expect(try s.all().first { $0.id == id }?.text.count == 400)
+    }
+
+    @Test func test_clean_keepsTextUpTo600Characters() {
+        let text = String(repeating: "a", count: 449) + "."
+        #expect(LearningStore.clean(text) == text)
+    }
+
+    @Test func test_clean_cutsLongTextAtTheLastSentenceEnd() {
+        let first = String(repeating: "word ", count: 100).trimmingCharacters(in: .whitespaces) + "."
+        let text = first + " " + String(repeating: "more ", count: 40)
+        #expect(LearningStore.clean(text) == first)
+    }
+
+    @Test func test_clean_withoutSentenceEnd_cutsAtAWholeWordWithEllipsis() {
+        let cut = LearningStore.clean(String(repeating: "word ", count: 200))
+        #expect(cut.count <= 600)
+        #expect(cut.hasSuffix("word…"))
     }
 
     @Test func test_merge_appendsSourceAndCounts() throws {

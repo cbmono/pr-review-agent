@@ -22,7 +22,10 @@ public struct Learning: Equatable, Sendable, Identifiable {
 
     public var isGlobal: Bool { scope == Learning.global }
     public static let global = "*"
+    /// What the learner is asked to stay under.
     public static let maxCharacters = 300
+    /// What is stored: room for a learner that runs a little long, so text is never cut mid-sentence.
+    public static let maxStoredCharacters = 600
 }
 
 public enum LearningSourceKind: String, Sendable {
@@ -240,7 +243,20 @@ public final class LearningStore: Sendable {
         }
     }
 
+    /// Trimmed; text over `Learning.maxStoredCharacters` ends at its last full sentence, else at a whole word plus "…".
     static func clean(_ text: String) -> String {
-        String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(Learning.maxCharacters))
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.count > Learning.maxStoredCharacters else { return text }
+        let head = String(text.prefix(Learning.maxStoredCharacters))
+        let next = text.dropFirst(Learning.maxStoredCharacters).first
+        let ends = head.indices.filter { i in
+            guard ".!?".contains(head[i]) else { return false }
+            let after = head.index(after: i)
+            return after == head.endIndex ? next?.isWhitespace ?? true : head[after].isWhitespace
+        }
+        if let end = ends.last { return String(head[...end]) }
+        let words = String(head.prefix(Learning.maxStoredCharacters - 1))
+        guard let space = words.lastIndex(where: \.isWhitespace) else { return words + "…" }
+        return words[..<space].trimmingCharacters(in: .whitespaces) + "…"
     }
 }
