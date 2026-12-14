@@ -122,6 +122,14 @@ struct DecisionTests {
         #expect(decide(record: .fixture(author: "hungmcse", slackChannel: "C1", slackTs: "1.0")) == .ignore)
     }
 
+    @Test func test_decide_githubSourceShape_reviewsUnlistedAuthor_neverAutoApproves() {
+        let found = PRRecord.fixture(author: "cbmono", slackChannel: "", slackTs: "")
+        var c = config(auto: true)
+        c.autoApprove.people.append("cbmono")
+        #expect(decide(record: found, config: c) == .review)
+        #expect(decide(record: found, snapshot: .fixture(isDraft: true), config: c) == .ignore)
+    }
+
     @Test func test_decide_addedByHand_neverAutoApproves() {
         let hand = PRRecord.fixture(author: "U2", slackChannel: "", slackTs: "")
         #expect(decide(record: hand, config: config(auto: true)) == .review)

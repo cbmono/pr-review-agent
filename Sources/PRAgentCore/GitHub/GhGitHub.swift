@@ -188,6 +188,20 @@ public final class GhGitHub: GitHubAPI, @unchecked Sendable {
         catch { throw GitHubError.decode("\(error)") }
     }
 
+    /// The first 100 repos the user or org owns that the token can see, by name; not those it only collaborates on.
+    public func repos(owner: String) async throws -> [String] {
+        let out = try await gh(["api", "graphql", "-f", "query=\(RepoListParser.query)", "-f", "o=\(owner)"])
+        do { return try RepoListParser.parse(out.stdout, owner: owner) }
+        catch let error as GitHubError { throw error }
+        catch { throw GitHubError.decode("\(error)") }
+    }
+
+    public func searchPRs(_ query: String, first: Int) async throws -> PRSearchResult {
+        let out = try await gh(["api", "graphql", "-f", "query=\(PRSearchParser.query)", "-f", "q=\(query)", "-F", "n=\(first)"])
+        do { return try PRSearchParser.parse(out.stdout) }
+        catch { throw GitHubError.decode("\(error)") }
+    }
+
     // MARK: -
 
     /// `partialData`: a GraphQL call that failed for some fields still returns when the body has `data`. A token

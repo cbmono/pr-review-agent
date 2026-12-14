@@ -3,7 +3,7 @@ import Testing
 @testable import PRAgentCore
 
 /// Feature: reviews from a separate Claude Code account (CLAUDE_CONFIG_DIR) and a separate GitHub identity (a token
-/// command, e.g. a GitHub App bot) with the people behind it as owners.
+/// command, e.g. a GitHub App bot, or a machine user's account), with the people behind it in Your logins.
 struct ReviewerIdentityTests {
     private static let helper = "/opt/helpers/gh-app-token"
     private static let command = TokenCommand(path: helper, arguments: ["--app", "reviewer"])
@@ -106,13 +106,13 @@ struct ReviewerIdentityTests {
         c.tools.claudeConfigDir = "relative"
         #expect(ConfigValidation.errors(c) == [
             "Token command must be an absolute path.",
-            "Owner \"review-app[bot]\" is not a valid GitHub login.",
-            "Owner \"not a login\" is not a valid GitHub login.",
+            "Your logins: \"review-app[bot]\" is not a valid GitHub login.",
+            "Your logins: \"not a login\" is not a valid GitHub login.",
             "Claude config directory must be an absolute path.",
         ])
         c = valid(owners: ["Review-App"])
         c.github.reviewerLogin = "review-app"
-        #expect(ConfigValidation.errors(c) == ["Owner \"Review-App\" is the reviewer itself."])
+        #expect(ConfigValidation.errors(c) == ["Your logins: \"Review-App\" is the reviewer itself."])
         c.github.reviewerLogin = ""
         #expect(ConfigValidation.errors(c).contains("Add the reviewer login the token posts as, e.g. my-app[bot]."))
     }
@@ -274,7 +274,6 @@ struct ReviewerIdentityTests {
     @Test func test_ownPR_accountMode_reviewerIsTheUser_isLeftAlone() {
         var c = AgentConfig.sample
         c.allowlist = ["U1"]
-        c.github.ownerLogins = ["octo-reviewer"]  // ignored with the account identity
         #expect(decide(.fixture(author: "octo-reviewer"), viewer: "octo-reviewer", config: c) == .ignore)
         #expect(decide(.fixture(author: "alice"), viewer: "octo-reviewer", config: c) == .review)
     }
@@ -286,12 +285,80 @@ struct ReviewerIdentityTests {
         #expect(decide(.fixture(author: "alice"), viewer: "review-app", config: c) == .review)
     }
 
-    @Test func test_handReview_accountMode_onlyTheUsers() {
+    @Test func test_handReview_accountMode_userAndYourLogins() {
         var c = AgentConfig.sample
         c.allowlist = ["U1"]
-        c.github.ownerLogins = ["octo-human"]
         #expect(decide(.fixture(reviews: [review(1, "octo-reviewer", .commented)]), viewer: "octo-reviewer", config: c) == .handsOff)
         #expect(decide(.fixture(reviews: [review(1, "octo-human", .commented)]), viewer: "octo-reviewer", config: c) == .review)
+        c.github.ownerLogins = ["octo-human"]
+        #expect(decide(.fixture(reviews: [review(1, "octo-human", .commented)]), viewer: "octo-reviewer", config: c) == .handsOff)
+    }
+
+    // MARK: - Machine user with Your logins
+
+    private func machineUserConfig() -> AgentConfig {
+        var c = AgentConfig.sample
+        c.allowlist = ["U01ABCDEF2"]
+        c.github = GitHubConfig(user: "klaus-qa", ownerLogins: ["cbmono"])
+        c.tools = c.tools.expanded(home: "/Users/x")
+        return c
+    }
+
+    @Test func test_machineUser_ownerIsYourLogin_tokenCommandUnchanged() {
+        #expect(machineUserConfig().github.isOwner("CBMono"))
+        #expect(!machineUserConfig().github.isOwner("klaus-qa"))
+        #expect(tokenConfig().github.isOwner("octo-human") && !tokenConfig().github.isOwner("review-app"))
+    }
+
+    @Test func test_machineUser_reviewsOwnersPR() {
+        var c = machineUserConfig()
+        c.allowlist = ["U1"]
+        #expect(decide(.fixture(author: "cbmono"), viewer: "klaus-qa", config: c) == .review)
+        #expect(decide(.fixture(author: "klaus-qa"), viewer: "klaus-qa", config: c) == .ignore)
+        // On the owner's own PR their review is the author answering threads.
+        #expect(decide(.fixture(author: "cbmono", reviews: [review(2, "cbmono", .commented)]), viewer: "klaus-qa", config: c) == .review)
+    }
+
+    @Test func test_machineUser_ownersHandReviewCountsAsTheOwners() {
+        var c = machineUserConfig()
+        c.allowlist = ["U1"]
+        #expect(decide(.fixture(reviews: [review(2, "cbmono", .commented)]), viewer: "klaus-qa", config: c) == .handsOff)
+        // The owner's approval is not someone else's (otherApprover); adopted, the agent keeps the PR.
+        #expect(decide(.fixture(reviews: [review(2, "cbmono", .approved)]), viewer: "klaus-qa", config: c, own: [2]) == .review)
+        #expect(decide(.fixture(reviews: [review(3, "bob", .approved)]), viewer: "klaus-qa", config: c) == .alreadyApproved(by: "bob"))
+    }
+
+    @Test func test_validation_yourLogins_accountIdentity() {
+        #expect(ConfigValidation.errors(machineUserConfig()).isEmpty)
+        var c = machineUserConfig()
+        c.github.ownerLogins = ["not a login", "Klaus-QA"]
+        #expect(ConfigValidation.errors(c) == ["Your logins: \"not a login\" is not a valid GitHub login."])
+    }
+
+    @Test func test_validation_switchToAccount_userInYourLogins_keepsSaveEnabled() {
+        var c = tokenConfig(owners: ["cbmono"])
+        c.allowlist = ["U01ABCDEF2"]
+        c.tools = c.tools.expanded(home: "/Users/x")
+        c.github.user = "cbmono"
+        #expect(ConfigValidation.errors(c).isEmpty)
+        c.github.identity = .account
+        #expect(ConfigValidation.errors(c).isEmpty)
+        #expect(decide(.fixture(author: "cbmono"), viewer: "cbmono", config: c) == .ignore)
+    }
+
+    @Test func test_validation_ownerLoginsKeptAfterSwitchingIdentity() {
+        var fromToken = tokenConfig()
+        fromToken.allowlist = ["U01ABCDEF2"]
+        fromToken.tools = fromToken.tools.expanded(home: "/Users/x")
+        fromToken.github.identity = .account
+        fromToken.github.user = "klaus-qa"
+        #expect(ConfigValidation.errors(fromToken).isEmpty)
+
+        var fromAccount = machineUserConfig()
+        fromAccount.github.identity = .tokenCommand
+        fromAccount.github.tokenCommand = Self.helper
+        fromAccount.github.reviewerLogin = "review-app[bot]"
+        #expect(ConfigValidation.errors(fromAccount).isEmpty)
     }
 
     @Test func test_handReview_tokenMode_botUnknownReviewOrOwnersReview_onOthersPR() {
@@ -345,6 +412,22 @@ struct ReviewerIdentityTests {
         h.reviewer.reviews = [FakeReviewer.approve]
         _ = await h.tick()
         #expect(h.reviewer.reviewCalls == 1)
+    }
+
+    @Test func test_addPR_machineUser_ownersPRAccepted_handReviewAdopted() async throws {
+        var h = try EngineHarness.make()
+        h.config.github.user = "klaus-qa"
+        h.config.github.ownerLogins = ["cbmono"]
+        h.github.viewer = "klaus-qa"
+        let own = PRKey(owner: "acme", repo: "monorepo", number: 2)
+        h.github.snapshots[own] = .fixture(key: own, author: "cbmono")
+        try await h.engine.addPR(own, config: h.config)
+        #expect(try h.state.record(own) != nil)
+
+        let key = EngineHarness.key
+        h.open(key, reviews: [review(70, "cbmono", .commented)])
+        try await h.engine.addPR(key, config: h.config)
+        #expect(try h.state.ownReviewIds(key).contains(70))
     }
 
     @Test func test_addPR_tokenMode_adoptsOwnersHandReview() async throws {

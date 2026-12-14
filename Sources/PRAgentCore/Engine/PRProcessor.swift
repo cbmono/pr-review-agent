@@ -27,6 +27,8 @@ struct PRProcessor: Sendable {
         var errors: [String] = []
         /// Set only when a Slack-linked PR with no stored row could not be read.
         var readFailure: ReadFailure?
+        /// A Slack-linked PR with no stored row whose author the Slack PR-author filter does not list.
+        var authorFiltered = false
     }
 
     enum ReadFailure: Sendable {
@@ -58,8 +60,8 @@ struct PRProcessor: Sendable {
         }
         let outcome: Outcome
         do {
-            try await handle(key, snapshot, candidate: candidate, viewer: viewer, config: config)
-            outcome = Outcome()
+            let taken = try await handle(key, snapshot, candidate: candidate, viewer: viewer, config: config)
+            outcome = Outcome(authorFiltered: !taken)
         } catch is CancellationError {
             return Outcome()
         } catch {
@@ -123,7 +125,8 @@ struct PRProcessor: Sendable {
         return lower.contains("http 403") && lower.firstMatch(of: #/rate[ -]?limit/#) == nil
     }
 
-    private func handle(_ key: PRKey, _ snapshot: PRSnapshot, candidate: Candidate?, viewer: String, config: AgentConfig) async throws {
+    /// False when the Slack PR-author filter drops a new Slack-linked PR.
+    private func handle(_ key: PRKey, _ snapshot: PRSnapshot, candidate: Candidate?, viewer: String, config: AgentConfig) async throws -> Bool {
         let now = deps.clock()
         var record: PRRecord
         if let stored = try deps.state.record(key) {
@@ -134,15 +137,20 @@ struct PRProcessor: Sendable {
                 try deps.state.save(record)
             }
         } else {
-            guard let candidate, Discovery.isEligible(snapshot) else { return }
+            guard let candidate, Discovery.isEligible(snapshot) else { return true }
+            let fromSlack = !candidate.slackChannel.isEmpty
+            if fromSlack, !config.slack.isWantedAuthor(snapshot.author) {
+                deps.log?.info("\(key.id) by \(snapshot.author) skipped: not a Slack PR author")
+                return false
+            }
             if let until = try usageLimitedUntil(), now < until {
                 // No record while Claude waits: the post stays new, so its :eyes: check runs again once Claude is back.
-                try deps.state.setCursor(Cursor.eyesChecked(channel: candidate.slackChannel, ts: candidate.slackTs), nil)
+                if fromSlack { try deps.state.setCursor(Cursor.eyesChecked(channel: candidate.slackChannel, ts: candidate.slackTs), nil) }
                 deps.log?.info("\(key.id) waits for Claude before it is taken")
-                return
+                return true
             }
             record = try deps.state.upsertDiscovered(candidate, title: snapshot.title, author: candidate.poster, displayAuthor: snapshot.author, at: now)
-            deps.log?.info("\(key.id) discovered in \(candidate.slackChannel) at \(candidate.slackTs)")
+            deps.log?.info(fromSlack ? "\(key.id) discovered in \(candidate.slackChannel) at \(candidate.slackTs)" : "\(key.id) found by a GitHub source")
         }
 
         try await recoverLostReview(&record, snapshot, viewer: viewer, config: config)
@@ -160,14 +168,14 @@ struct PRProcessor: Sendable {
         var decision = decide(try input(record))
         if let label = decision.logLabel { deps.log?.info("\(key.id) \(label)") }
         if case .releaseStuck(let byCommits) = decision {
-            guard try await releaseStuck(&record, byCommits: byCommits, snapshot, config: config) else { return }
+            guard try await releaseStuck(&record, byCommits: byCommits, snapshot, config: config) else { return true }
             decision = decide(try input(record))
             if let label = decision.logLabel { deps.log?.info("\(key.id) \(label)") }
         }
 
         switch decision {
         case .ignore, .releaseStuck:
-            return
+            return true
         case .wait:
             // Comments settled, CI not green: tell the author, also when CI turned red after the comments settled.
             if record.state == .changesRequested, record.reviewedSha == snapshot.headSha,
@@ -207,6 +215,7 @@ struct PRProcessor: Sendable {
         case .approve:
             try await approveIfSafe(&record, config: config)
         }
+        return true
     }
 
     // MARK: - First review

@@ -141,6 +141,7 @@ public struct HealthChecker: Sendable {
 
     private func checkSlack(now: Date) async -> CheckLine {
         guard let channel = config.slack.channels.first else {
+            if !config.githubSources.isEmpty { return CheckLine(ok: true, detail: "Slack not used: GitHub sources only") }
             return CheckLine(ok: false, detail: "add a channel to check Slack")
         }
         let posters: Posters

@@ -6,7 +6,8 @@ extension TickEngine {
     /// merged PR) does not cost a search every tick.
     static let claimRecheck: TimeInterval = 30 * 60
 
-    /// Drops posts that would start a new PR record but carry someone else's 👀 (the poster's own 👀 does not count).
+    /// Drops posts that would start a new PR record, or be adopted by a hand-added or GitHub-found one, but carry
+    /// someone else's 👀 (the poster's own 👀 does not count).
     /// A claimed post is remembered, so later ticks skip it without a lookup. A failed lookup holds the channel's new
     /// posts back for this tick; the Slack window re-reads them next tick.
     func dropClaimed(
@@ -82,11 +83,15 @@ extension TickEngine {
         try? deps.state.setCursor(Cursor.slackRead(channel), String(Int64(oldest.rounded(.down))))
     }
 
-    /// True when the post links a listed PR of the configured orgs that has no stored record.
+    /// True when the post links a listed PR of the configured orgs that has no stored record, or one with no post yet.
     private func startsNewRecord(_ message: SlackMessage, config: AgentConfig) throws -> Bool {
         guard Discovery.isListed(poster: message.poster, config: config) else { return false }
-        for candidate in Discovery.candidates(slack: [("", [message])], orgs: config.orgs) where !unreadable.contains(candidate.key) {
-            if try deps.state.record(candidate.key) == nil { return true }
+        for candidate in Discovery.candidates(slack: [("", [message])], orgs: config.allOrgs) where !unreadable.contains(candidate.key) {
+            guard let record = try deps.state.record(candidate.key) else {
+                if !authorFiltered.contains(candidate.key) { return true }
+                continue
+            }
+            if record.isAddedByHand { return true }
         }
         return false
     }

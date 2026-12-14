@@ -85,6 +85,46 @@ struct GhGitHubTests {
         ])
     }
 
+    @Test func test_searchPRs_argumentsAndParse() async throws {
+        let json = """
+        {"data":{"search":{"issueCount":140,"nodes":[
+          {"number":12,"author":{"login":"cbmono"},"repository":{"name":"Monorepo-Apps","owner":{"login":"Proceso-AI"}}},
+          {"number":13,"author":null,"repository":{"name":"r","owner":{"login":"o"}}},
+          {},
+          null
+        ]}}}
+        """
+        let (gh, runner) = make { _ in ok(json) }
+        let result = try await gh.searchPRs("is:pr is:open draft:false author:cbmono user:proceso-ai", first: 100)
+        let calls = runner.calls.filter { !$0.arguments.starts(with: ["auth", "token"]) }
+        #expect(calls.map(\.arguments) == [["api", "graphql", "-f", "query=\(PRSearchParser.query)",
+                                            "-f", "q=is:pr is:open draft:false author:cbmono user:proceso-ai", "-F", "n=100"]])
+        #expect(calls.first?.environment["GH_TOKEN"] == "tok")
+        #expect(result == PRSearchResult(
+            prs: [FoundPR(key: PRKey(owner: "proceso-ai", repo: "monorepo-apps", number: 12), author: "cbmono")], total: 140))
+    }
+
+    @Test func test_repos_oneListingAsTheReviewer() async throws {
+        let (gh, runner) = make { _ in ok(#"{"data":{"repositoryOwner":{"repositories":{"nodes":[{"name":"monorepo-apps"},{"name":"site"}]}}}}"#) }
+        #expect(try await gh.repos(owner: "proceso-ai") == ["monorepo-apps", "site"])
+        let calls = runner.calls.filter { !$0.arguments.starts(with: ["auth", "token"]) }
+        #expect(calls.map(\.arguments) == [["api", "graphql", "-f", "query=\(RepoListParser.query)", "-f", "o=proceso-ai"]])
+        #expect(RepoListParser.query.contains("repositories(first:100,ownerAffiliations:[OWNER],"))
+        #expect(calls.first?.environment["GH_TOKEN"] == "tok")
+    }
+
+    @Test func test_repos_nullNodes_keepValidNames() async throws {
+        let (gh, _) = make { _ in ok(#"{"data":{"repositoryOwner":{"repositories":{"nodes":[null,{"name":"site"}]}}}}"#) }
+        #expect(try await gh.repos(owner: "proceso-ai") == ["site"])
+        let (none, _) = make { _ in ok(#"{"data":{"repositoryOwner":{"repositories":{"nodes":null}}}}"#) }
+        #expect(try await none.repos(owner: "proceso-ai").isEmpty)
+    }
+
+    @Test func test_repos_unknownOwner_throws() async throws {
+        let (gh, _) = make { _ in ok(#"{"data":{"repositoryOwner":null}}"#) }
+        await #expect(throws: GitHubError.command("no GitHub user or org nobody-here")) { try await gh.repos(owner: "nobody-here") }
+    }
+
     @Test func test_reviewRequests_noOrgs_makesNoCall() async throws {
         let (gh, runner) = make { _ in ok("") }
         #expect(try await gh.reviewRequests(orgs: [], viewer: "octo-reviewer").isEmpty)

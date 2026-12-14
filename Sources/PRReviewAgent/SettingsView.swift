@@ -14,12 +14,13 @@ struct SettingsView: View {
     private static let efforts = ["low", "medium", "high", "xhigh", "max"]
 
     private enum Pane: CaseIterable, Identifiable {
-        case general, whoAndWhere, autoApprove, review, limits, learnings, tools
+        case general, sources, whoAndWhere, autoApprove, review, limits, learnings, tools
         var id: Self { self }
 
         var title: String {
             switch self {
             case .general: "General"
+            case .sources: "Sources"
             case .whoAndWhere: "Who & where"
             case .autoApprove: "Auto-approve"
             case .review: "Review"
@@ -32,7 +33,8 @@ struct SettingsView: View {
         var subtitle: String {
             switch self {
             case .general: "Mode, schedule and notifications."
-            case .whoAndWhere: "Whose PRs to review, and where they are posted."
+            case .sources: "Where PRs to review come from: Slack posts and GitHub searches."
+            case .whoAndWhere: "Who reviews, your logins, and the orgs and bots it knows."
             case .autoApprove: "People whose PRs are approved without a review."
             case .review: "The Claude model and what it checks."
             case .limits: "How much runs at once, what is too big to review, and when to stop."
@@ -44,6 +46,7 @@ struct SettingsView: View {
         var symbol: String {
             switch self {
             case .general: "gearshape.fill"
+            case .sources: "tray.2.fill"
             case .whoAndWhere: "person.2.fill"
             case .autoApprove: "bolt.fill"
             case .review: "text.magnifyingglass"
@@ -56,6 +59,7 @@ struct SettingsView: View {
         var color: Color {
             switch self {
             case .general: .gray
+            case .sources: .teal
             case .whoAndWhere: .blue
             case .autoApprove: .orange
             case .review: .purple
@@ -145,6 +149,7 @@ struct SettingsView: View {
     @ViewBuilder private func sections(_ pane: Pane) -> some View {
         switch pane {
         case .general: general
+        case .sources: sources
         case .whoAndWhere: whoAndWhere
         case .autoApprove: autoApprove
         case .review: review
@@ -157,6 +162,7 @@ struct SettingsView: View {
     private var footer: some View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(errors, id: \.self) { Notice(symbol: "exclamationmark.triangle.fill", text: $0, color: .red) }
+            ForEach(draft.warnings, id: \.self) { Notice(symbol: "info.circle.fill", text: $0, color: .orange) }
             HStack {
                 if draft != loaded {
                     Label("Unsaved changes", systemImage: "circle.fill")
@@ -198,7 +204,7 @@ struct SettingsView: View {
         }
     }
 
-    @ViewBuilder private var whoAndWhere: some View {
+    @ViewBuilder private var sources: some View {
         Section {
             Picker("Review posts from", selection: $draft.reviewFrom) {
                 Text("Allowlist only").tag(ReviewFrom.allowlist)
@@ -223,8 +229,92 @@ struct SettingsView: View {
         } header: {
             countedHeader("Slack channels", draft.channelsText)
         } footer: {
-            help("In Slack open the channel, then copy the channel ID or the channel link.")
+            help("In Slack open the channel, then copy the channel ID or the channel link. Optional when a GitHub source is set.")
         }
+        Section {
+            orgs(text: $draft.slackPRAuthorsText)
+        } header: {
+            countedHeader("Slack PR authors", draft.slackPRAuthorsText)
+        } footer: {
+            help("GitHub logins, one per line: a posted PR by anyone else is skipped. Empty reviews any author.")
+        }
+        ForEach(draft.githubSources.indices, id: \.self) { i in
+            githubSource(i)
+        }
+        Section {
+            Button("Add GitHub owner", systemImage: "plus") { draft.githubSources.append(GitHubSource()) }
+        } header: {
+            Text("GitHub sources")
+        } footer: {
+            help("Each owner is a GitHub user or org; its PRs by the listed authors are found by search each tick, through the reviewer's token. The first tick reviews every open non-draft PR by the listed authors, up to 100 per author per owner.")
+        }
+    }
+
+    @ViewBuilder private func githubSource(_ i: Int) -> some View {
+        let source = sourceBinding(i)
+        Section {
+            TextField("Owner", text: source.owner, prompt: Text("user or org"))
+            Picker("Repos", selection: source.scope) {
+                Text("All").tag(RepoScope.all)
+                Text("Selected").tag(RepoScope.selected)
+            }
+            .pickerStyle(.segmented)
+            if source.wrappedValue.scope == .selected { repoChecklist(source) }
+            LabeledContent("PR authors") { orgs(text: linesBinding(source.authors)) }
+        } header: {
+            HStack {
+                Text(source.wrappedValue.owner.isEmpty ? "New GitHub owner" : "GitHub · \(source.wrappedValue.owner)")
+                Spacer()
+                Button("Remove", systemImage: "trash", role: .destructive) { draft.githubSources.remove(at: i) }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+            }
+        }
+        .task(id: "\(source.wrappedValue.owner)|\(source.wrappedValue.scope)|\(draft.reviewerIdentity)|\(draft.reviewer)|\(draft.tokenCommand)") {
+            guard source.wrappedValue.scope == .selected else { return }
+            try? await Task.sleep(for: .milliseconds(600))
+            if !Task.isCancelled { model.listRepos(owner: source.wrappedValue.owner.trimmingCharacters(in: .whitespaces), draft: draft) }
+        }
+    }
+
+    @ViewBuilder private func repoChecklist(_ source: Binding<GitHubSource>) -> some View {
+        let owner = source.wrappedValue.owner.trimmingCharacters(in: .whitespaces)
+        let listing = model.repoListing(owner: owner, draft: draft)
+        switch listing {
+        case .loading?:
+            ProgressView().controlSize(.small)
+        case .failed(let message)?:
+            Notice(symbol: "exclamationmark.triangle.fill", text: "Repos not listed: \(message)", color: .orange,
+                   action: ("Retry", { model.listRepos(owner: owner, draft: draft) }))
+        case .loaded?, nil:
+            EmptyView()
+        }
+        let listed: [String] = if case .loaded(let names)? = listing { names } else { [] }
+        ForEach(RepoChecklist.rows(listed: listed, selected: source.wrappedValue.repos), id: \.name) { row in
+            Toggle(isOn: Binding(
+                get: { row.checked },
+                set: { _ in source.wrappedValue.repos = RepoChecklist.toggled(row.name, in: source.wrappedValue.repos) })
+            ) {
+                Text(row.listed ? row.name : "\(row.name) (not in the listing)")
+            }
+            .toggleStyle(.checkbox)
+        }
+    }
+
+    /// Out-of-range reads (a row removed while its section still renders) see an empty source.
+    private func sourceBinding(_ i: Int) -> Binding<GitHubSource> {
+        Binding(
+            get: { draft.githubSources.indices.contains(i) ? draft.githubSources[i] : GitHubSource() },
+            set: { if draft.githubSources.indices.contains(i) { draft.githubSources[i] = $0 } })
+    }
+
+    private func linesBinding(_ items: Binding<[String]>) -> Binding<String> {
+        Binding(
+            get: { items.wrappedValue.joined(separator: "\n") },
+            set: { items.wrappedValue = $0.components(separatedBy: "\n") })
+    }
+
+    @ViewBuilder private var whoAndWhere: some View {
         Section {
             Picker("Reviewer identity", selection: $draft.reviewerIdentity) {
                 Text("GitHub account").tag(ReviewerIdentity.account)
@@ -237,14 +327,15 @@ struct SettingsView: View {
                 TextField("Token command", text: $draft.tokenCommand, prompt: Text("/path/to/token-helper"))
                 LabeledContent("Arguments") { orgs(text: $draft.tokenArgumentsText) }
                 TextField("Reviewer login", text: $draft.reviewerLogin, prompt: Text("my-app[bot]"))
-                LabeledContent("Owners") { orgs(text: $draft.ownerLoginsText) }
             }
+            LabeledContent("Your logins") { orgs(text: $draft.ownerLoginsText) }
         } header: {
             Text("Reviewer")
         } footer: {
-            help(draft.reviewerIdentity == .account
-                 ? "The agent reviews and approves as this GitHub user; gh must be logged in as it. Your own PRs are left alone."
-                 : "A token command lets the reviewer post as a GitHub App bot, separate from you. The command (arguments one per line) prints a GitHub token on stdout and exits 0; the token must stay valid for 45 minutes. Reviewer login: who the token posts as. Owners: your GitHub logins, one per line; the bot reviews their PRs, and a review an owner leaves by hand on someone else's PR stops the agent there.")
+            help((draft.reviewerIdentity == .account
+                 ? "The agent reviews and approves as this GitHub user; gh must be logged in as it. Its own PRs are left alone."
+                 : "A token command lets the reviewer post as a GitHub App bot, separate from you. The command (arguments one per line) prints a GitHub token on stdout and exits 0; the token must stay valid for 45 minutes. Reviewer login: who the token posts as.")
+                 + " Your logins: your GitHub logins, one per line, when the reviewer is not you (a machine user or a bot); a review you leave by hand on someone else's PR counts as the reviewer's.")
         }
         Section {
             orgs(text: $draft.orgsText)

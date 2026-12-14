@@ -64,8 +64,8 @@ public func decide(_ i: DecisionInput) -> Decision {
     let record = i.record, snap = i.snapshot
     if snap.lifecycle != .open { return .close(merged: snap.lifecycle == .merged) }
     if record.state == .handsOff || record.state == .closed { return .ignore }
-    // GitHub refuses reviews on your own PR; a review would fail after the Claude run every tick. A token-command
-    // reviewer's owners are other people: their PRs are reviewed.
+    // GitHub refuses reviews on your own PR; a review would fail after the Claude run every tick. The people in Your
+    // logins are not the reviewer: their PRs are reviewed.
     if isViewer(snap.author, i.viewer) { return .ignore }
     if snap.isDraft || !(record.isAddedByHand || Discovery.isListed(poster: record.author, config: i.config)) { return .ignore }
     if snap.reviews.contains(where: {
@@ -109,8 +109,8 @@ private func isViewer(_ login: String, _ viewer: String) -> Bool {
 }
 
 /// Whose reviews count as the user's own when the agent did not post them (hand reviews: hands off): the reviewer
-/// identity, and with a token command the people behind it, except on their own PR, where a review is the author
-/// answering threads.
+/// identity, and the people behind it (Your logins, with either identity), except on their own PR, where a review is
+/// the author answering threads.
 func isHandReviewer(_ login: String, viewer: String, prAuthor: String, config: AgentConfig) -> Bool {
     isViewer(login, viewer) || (config.github.isOwner(login) && !isViewer(login, prAuthor))
 }

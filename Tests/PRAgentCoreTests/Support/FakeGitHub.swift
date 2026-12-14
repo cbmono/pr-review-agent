@@ -25,6 +25,10 @@ final class FakeGitHub: GitHubAPI, @unchecked Sendable {
     private var _reviewRequestList: [ReviewRequest] = []
     private var _reviewRequestsError: GitHubError?
     private var _reviewRequestCalls = 0
+    private var _reviewRequestOrgs: [[String]] = []
+    private var _searchResults: [String: PRSearchResult] = [:]
+    private var _searchErrors: [String: GitHubError] = [:]
+    private var _searchCalls: [(query: String, first: Int)] = []
     private var _viewer = "octo-reviewer"
     private var nextId: Int64 = 1000
 
@@ -79,6 +83,18 @@ final class FakeGitHub: GitHubAPI, @unchecked Sendable {
         get { lock.withLock { _reviewRequestsError } }
         set { lock.withLock { _reviewRequestsError = newValue } }
     }
+    var reviewRequestOrgs: [[String]] { lock.withLock { _reviewRequestOrgs } }
+    /// By exact query; a query with no entry finds nothing.
+    var searchResults: [String: PRSearchResult] {
+        get { lock.withLock { _searchResults } }
+        set { lock.withLock { _searchResults = newValue } }
+    }
+    /// Thrown by every search whose query contains the key.
+    var searchErrors: [String: GitHubError] {
+        get { lock.withLock { _searchErrors } }
+        set { lock.withLock { _searchErrors = newValue } }
+    }
+    var searchCalls: [(query: String, first: Int)] { lock.withLock { _searchCalls } }
     private(set) var reviewRequestCalls: Int {
         get { lock.withLock { _reviewRequestCalls } }
         set { lock.withLock { _reviewRequestCalls = newValue } }
@@ -163,8 +179,17 @@ final class FakeGitHub: GitHubAPI, @unchecked Sendable {
     func reviewRequests(orgs: [String], viewer: String) async throws -> [ReviewRequest] {
         try lock.withLock {
             _reviewRequestCalls += 1
+            _reviewRequestOrgs.append(orgs)
             if let error = _reviewRequestsError { throw error }
             return _reviewRequestList
+        }
+    }
+
+    func searchPRs(_ query: String, first: Int) async throws -> PRSearchResult {
+        try lock.withLock {
+            _searchCalls.append((query, first))
+            if let error = _searchErrors.first(where: { query.contains($0.key) })?.value { throw error }
+            return _searchResults[query] ?? PRSearchResult(prs: [], total: 0)
         }
     }
 

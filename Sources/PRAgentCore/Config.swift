@@ -15,8 +15,9 @@ public struct GitHubConfig: Codable, Equatable, Sendable {
     public var tokenArguments: [String]
     /// Token-command identity: the login the token posts as, e.g. `my-app[bot]`. Installation tokens cannot read it.
     public var reviewerLogin: String
-    /// Token-command identity: the people behind the reviewer. Their PRs are reviewed, and a review they leave by
-    /// hand on someone else's PR stops the agent there, as the user's own does with the account identity.
+    /// Your logins: the people behind the reviewer, with either identity. A review they leave by hand on someone else's
+    /// PR stops the agent there, as the reviewer's own does, and their approval is not someone else's. Their own PRs
+    /// are reviewed either way: only the reviewer's are skipped.
     public var ownerLogins: [String]
 
     public init(
@@ -45,10 +46,9 @@ public struct GitHubConfig: Codable, Equatable, Sendable {
     /// The login reviews, threads and approvals are posted as.
     public var reviewer: String { identity == .account ? user : reviewerLogin }
 
-    /// One of the people behind a token-command reviewer. Always false for the account identity, where the reviewer
-    /// is the user.
+    /// One of the people behind the reviewer, e.g. the owner when the account identity is a machine user.
     public func isOwner(_ login: String) -> Bool {
-        identity == .tokenCommand && ownerLogins.contains { $0.caseInsensitiveCompare(login) == .orderedSame }
+        ownerLogins.contains { $0.caseInsensitiveCompare(login) == .orderedSame }
     }
 
     /// The token command, with the token-command identity only.
@@ -76,20 +76,61 @@ public struct SlackConfig: Codable, Equatable, Sendable {
     public var channels: [String]
     public var searchTool: String
     public var reactTool: String
+    /// GitHub logins whose PRs a Slack post may start; empty takes any author.
+    public var prAuthors: [String]
 
-    public init(channels: [String] = [], searchTool: String = "mcp__plugin_slack_slack__slack_search_public_and_private", reactTool: String = "mcp__plugin_slack_slack__slack_add_reaction") {
+    public init(
+        channels: [String] = [], searchTool: String = "mcp__plugin_slack_slack__slack_search_public_and_private",
+        reactTool: String = "mcp__plugin_slack_slack__slack_add_reaction", prAuthors: [String] = []
+    ) {
         self.channels = channels
         self.searchTool = searchTool
         self.reactTool = reactTool
+        self.prAuthors = prAuthors
     }
 
-    private enum CodingKeys: String, CodingKey { case channels, searchTool, reactTool }
+    private enum CodingKeys: String, CodingKey { case channels, searchTool, reactTool, prAuthors }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         let def = SlackConfig()
         channels = try c.decodeIfPresent([String].self, forKey: .channels) ?? def.channels
         searchTool = try c.decodeIfPresent(String.self, forKey: .searchTool) ?? def.searchTool
         reactTool = try c.decodeIfPresent(String.self, forKey: .reactTool) ?? def.reactTool
+        prAuthors = try c.decodeIfPresent([String].self, forKey: .prAuthors) ?? def.prAuthors
+    }
+
+    public func isWantedAuthor(_ login: String) -> Bool {
+        prAuthors.isEmpty || prAuthors.contains { $0.caseInsensitiveCompare(login) == .orderedSame }
+    }
+}
+
+/// Which of an owner's repos a GitHub source searches.
+public enum RepoScope: String, Codable, Equatable, Sendable {
+    case all, selected
+}
+
+/// Open non-draft PRs by `authors` in `owner`'s repos (a user or an org), found by a GitHub search each tick.
+public struct GitHubSource: Codable, Equatable, Sendable {
+    public var owner: String
+    public var scope: RepoScope
+    /// With `.selected` only: repo names without the owner.
+    public var repos: [String]
+    public var authors: [String]
+
+    public init(owner: String = "", scope: RepoScope = .all, repos: [String] = [], authors: [String] = []) {
+        self.owner = owner
+        self.scope = scope
+        self.repos = repos
+        self.authors = authors
+    }
+
+    private enum CodingKeys: String, CodingKey { case owner, scope, repos, authors }
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        owner = try c.decodeIfPresent(String.self, forKey: .owner) ?? ""
+        scope = try c.decodeIfPresent(RepoScope.self, forKey: .scope) ?? .all
+        repos = try c.decodeIfPresent([String].self, forKey: .repos) ?? []
+        authors = try c.decodeIfPresent([String].self, forKey: .authors) ?? []
     }
 }
 
@@ -180,6 +221,7 @@ public struct AgentConfig: Codable, Equatable, Sendable {
     public var allowlist: [String] = []
     public var reviewFrom: ReviewFrom = .allowlist
     public var orgs: [String] = []
+    public var githubSources: [GitHubSource] = []
     public var github = GitHubConfig()
     public var slack = SlackConfig()
     public var tools = ToolPaths()
@@ -203,6 +245,15 @@ public struct AgentConfig: Codable, Equatable, Sendable {
 
     public init() {}
 
+    /// `orgs` plus the GitHub source owners, first spelling kept: what links, code search and review requests cover.
+    public var allOrgs: [String] {
+        var out: [String] = []
+        for owner in orgs + githubSources.map(\.owner) where !out.contains(where: { $0.caseInsensitiveCompare(owner) == .orderedSame }) {
+            out.append(owner)
+        }
+        return out
+    }
+
     public static let defaultAreas = Dictionary(uniqueKeysWithValues: FindingCategory.allCases.map { ($0, $0.defaultLevel) })
 
     public func level(_ area: FindingCategory) -> ReviewLevel { reviewAreas[area] ?? area.defaultLevel }
@@ -212,7 +263,7 @@ public struct AgentConfig: Codable, Equatable, Sendable {
     public var blockingAreas: Set<FindingCategory> { Set(FindingCategory.allCases.filter { level($0) == .block }) }
 
     private enum CodingKeys: String, CodingKey {
-        case mode, tickMinutes, allowlist, reviewFrom, orgs, github, slack, tools, limits
+        case mode, tickMinutes, allowlist, reviewFrom, orgs, githubSources, github, slack, tools, limits
         case reviewAreas, model, effort, searchModel, searchEffort, notifications, openAtLogin, autoApprove, botLogins
         case learnModel, learnEffort
         /// Read only: configs saved before review areas listed the categories that blocked.
@@ -229,6 +280,7 @@ public struct AgentConfig: Codable, Equatable, Sendable {
         try c.encode(allowlist, forKey: .allowlist)
         try c.encode(reviewFrom, forKey: .reviewFrom)
         try c.encode(orgs, forKey: .orgs)
+        try c.encode(githubSources, forKey: .githubSources)
         try c.encode(github, forKey: .github)
         try c.encode(slack, forKey: .slack)
         try c.encode(tools, forKey: .tools)
@@ -254,6 +306,7 @@ public struct AgentConfig: Codable, Equatable, Sendable {
         allowlist = try c.decodeIfPresent([String].self, forKey: .allowlist) ?? def.allowlist
         reviewFrom = try c.decodeIfPresent(ReviewFrom.self, forKey: .reviewFrom) ?? def.reviewFrom
         orgs = try c.decodeIfPresent([String].self, forKey: .orgs) ?? def.orgs
+        githubSources = try c.decodeIfPresent([GitHubSource].self, forKey: .githubSources) ?? def.githubSources
         github = try c.decodeIfPresent(GitHubConfig.self, forKey: .github) ?? def.github
         slack = try c.decodeIfPresent(SlackConfig.self, forKey: .slack) ?? def.slack
         tools = try c.decodeIfPresent(ToolPaths.self, forKey: .tools) ?? def.tools

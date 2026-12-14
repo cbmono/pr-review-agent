@@ -48,6 +48,8 @@ public protocol GitHubAPI: Sendable {
     func replyToThread(nodeId: String, body: String) async throws -> Int64?
     /// Open PRs in `orgs` whose review is requested from `viewer` directly (not through a team).
     func reviewRequests(orgs: [String], viewer: String) async throws -> [ReviewRequest]
+    /// The first `first` PRs a GitHub search query matches.
+    func searchPRs(_ query: String, first: Int) async throws -> PRSearchResult
     func token() async throws -> String
     /// Merged or closed, and which review threads are outdated: cheaper than a snapshot.
     func status(_ key: PRKey) async throws -> PRStatus
@@ -56,6 +58,7 @@ public protocol GitHubAPI: Sendable {
 extension GitHubAPI {
     public func probe(_ keys: [PRKey]) async throws -> [PRKey: String] { [:] }
     public func rateLimitRemaining() async throws -> Int? { nil }
+    public func searchPRs(_ query: String, first: Int) async throws -> PRSearchResult { PRSearchResult(prs: [], total: 0) }
 
     public func status(_ key: PRKey) async throws -> PRStatus {
         let s = try await snapshot(key)

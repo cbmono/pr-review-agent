@@ -18,6 +18,9 @@ public struct SettingsDraft: Equatable, Sendable {
     public var reviewerLogin: String
     public var ownerLoginsText: String
     public var channelsText: String
+    public var slackPRAuthorsText: String
+    /// As typed; `config(base:)` trims the lists and drops the repos of an All-repos source.
+    public var githubSources: [GitHubSource]
     public var autoApproveEnabled: Bool
     public var autoApprovePeopleText: String
     public var model: String
@@ -53,6 +56,8 @@ public struct SettingsDraft: Equatable, Sendable {
         reviewerLogin = c.github.reviewerLogin
         ownerLoginsText = c.github.ownerLogins.joined(separator: "\n")
         channelsText = c.slack.channels.joined(separator: "\n")
+        slackPRAuthorsText = c.slack.prAuthors.joined(separator: "\n")
+        githubSources = c.githubSources
         autoApproveEnabled = c.autoApprove.enabled
         autoApprovePeopleText = c.autoApprove.people.joined(separator: "\n")
         model = c.model
@@ -93,6 +98,12 @@ public struct SettingsDraft: Equatable, Sendable {
         c.github.reviewerLogin = reviewerLogin.trimmingCharacters(in: .whitespacesAndNewlines)
         c.github.ownerLogins = Self.lines(ownerLoginsText)
         c.slack.channels = Self.lines(channelsText)
+        c.slack.prAuthors = Self.lines(slackPRAuthorsText)
+        c.githubSources = githubSources.map { s in
+            GitHubSource(
+                owner: s.owner.trimmingCharacters(in: .whitespacesAndNewlines), scope: s.scope,
+                repos: s.scope == .all ? [] : Self.trimmed(s.repos), authors: Self.trimmed(s.authors))
+        }
         c.autoApprove.enabled = autoApproveEnabled
         c.autoApprove.people = Self.memberIDs(autoApprovePeopleText)
         c.model = model.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -123,19 +134,24 @@ public struct SettingsDraft: Equatable, Sendable {
         return c
     }
 
-    public var errors: [String] {
+    public var errors: [String] { ConfigValidation.errors(validated) }
+
+    public var warnings: [String] { ConfigValidation.warnings(validated) }
+
+    private var validated: AgentConfig {
         var c = config(base: AgentConfig())
         c.tools = c.tools.expanded(home: NSHomeDirectory())
         c.github = c.github.expanded(home: NSHomeDirectory())
-        return ConfigValidation.errors(c)
+        return c
     }
 
-    /// Models, efforts, the GitHub identity, tool paths and the Slack tools are read once when the engine is built.
+    /// Models, efforts, the GitHub identity, tool paths, the Slack tools and the orgs code search covers are read once
+    /// when the engine is built.
     public static func needsEngineRebuild(old: AgentConfig, new: AgentConfig) -> Bool {
         old.model != new.model || old.effort != new.effort || old.github != new.github
             || old.learnModel != new.learnModel || old.learnEffort != new.learnEffort
             || old.tools != new.tools || old.slack.searchTool != new.slack.searchTool
-            || old.slack.reactTool != new.slack.reactTool
+            || old.slack.reactTool != new.slack.reactTool || old.allOrgs != new.allOrgs
     }
 
     private static func nonEmpty(_ text: String) -> String? {
@@ -144,9 +160,11 @@ public struct SettingsDraft: Equatable, Sendable {
     }
 
     private static func lines(_ text: String) -> [String] {
-        text.split(whereSeparator: \.isNewline)
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
+        trimmed(text.split(whereSeparator: \.isNewline).map(String.init))
+    }
+
+    private static func trimmed(_ items: [String]) -> [String] {
+        items.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
     }
 
     /// `<@U123>` (as Slack copies a mention) becomes `U123`.

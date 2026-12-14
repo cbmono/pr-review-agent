@@ -133,8 +133,9 @@ struct SettingsDraftTests {
         new.mode = .live
         new.tickMinutes = 10
         new.allowlist = ["U01ABCDEF2"]
-        new.orgs = ["x"]
         new.slack.channels = ["C1ABC"]
+        new.slack.prAuthors = ["alice"]
+        new.githubSources = [GitHubSource(owner: "acme", authors: ["alice"])]
         new.limits.parallelRuns = 5
         new.reviewAreas[.bug] = .off
         new.notifications = false
@@ -149,12 +150,50 @@ struct SettingsDraftTests {
             { $0.model = "sonnet" }, { $0.effort = "low" }, { $0.github.user = "other" },
             { $0.tools.gh = "/x/gh" }, { $0.tools.git = "/x/git" }, { $0.tools.claude = "/x/claude" },
             { $0.slack.searchTool = "mcp__s" }, { $0.slack.reactTool = "mcp__r" },
+            { $0.orgs = ["x"] }, { $0.githubSources = [GitHubSource(owner: "cbmono", authors: ["cbmono"])] },
         ] {
             var c = old
             edit(&c)
             variants.append(c)
         }
-        #expect(variants.count == 8)
+        #expect(variants.count == 10)
         for v in variants { #expect(SettingsDraft.needsEngineRebuild(old: old, new: v)) }
+    }
+
+    @Test func test_draft_roundTripsSourcesAndSlackPRAuthors() {
+        var c = AgentConfig.sample
+        c.slack.prAuthors = ["cbmono", "alice"]
+        c.githubSources = [
+            GitHubSource(owner: "cbmono", scope: .all, authors: ["cbmono"]),
+            GitHubSource(owner: "proceso-ai", scope: .selected, repos: ["monorepo-apps", "monorepo-services"], authors: ["cbmono"]),
+        ]
+        let d = SettingsDraft(config: c)
+        #expect(d.slackPRAuthorsText == "cbmono\nalice")
+        #expect(d.githubSources == c.githubSources)
+        #expect(d.config(base: AgentConfig.sample) == c)
+    }
+
+    @Test func test_draft_trimsSourcesAndDropsReposOfAllRepos() {
+        var d = SettingsDraft(config: AgentConfig.sample)
+        d.slackPRAuthorsText = " cbmono \n\n"
+        d.githubSources = [
+            GitHubSource(owner: " cbmono ", scope: .all, repos: ["kept-in-the-form"], authors: [" cbmono", ""]),
+            GitHubSource(owner: "proceso-ai", scope: .selected, repos: [" monorepo-apps ", ""], authors: ["cbmono"]),
+        ]
+        let c = d.config(base: AgentConfig.sample)
+        #expect(c.slack.prAuthors == ["cbmono"])
+        #expect(c.githubSources == [
+            GitHubSource(owner: "cbmono", scope: .all, repos: [], authors: ["cbmono"]),
+            GitHubSource(owner: "proceso-ai", scope: .selected, repos: ["monorepo-apps"], authors: ["cbmono"]),
+        ])
+    }
+
+    @Test func test_warnings_leaveErrorsEmpty() {
+        var c = AgentConfig.sample
+        c.github = GitHubConfig(identity: .tokenCommand, tokenCommand: "/bin/token", reviewerLogin: "app[bot]")
+        c.githubSources = [GitHubSource(owner: "cbmono", authors: ["cbmono"]), GitHubSource(owner: "proceso-ai", authors: ["cbmono"])]
+        let d = SettingsDraft(config: c)
+        #expect(d.errors.isEmpty)
+        #expect(d.warnings.count == 1)
     }
 }

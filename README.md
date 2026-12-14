@@ -14,7 +14,11 @@ Every few minutes (5 by default) the agent runs one pass:
 1. **Find PRs.** Reads the configured Slack channels for posts by allowlisted people, or by anyone when
    Settings says so, and pulls out the GitHub PR links in your orgs. A PR can also be added by link from the menu.
    A post someone else already marked with :eyes: is skipped, so several people can run the agent on one channel
-   without reviewing the same PR twice.
+   without reviewing the same PR twice. An optional Slack PR-author filter (GitHub logins) skips posted PRs by
+   anyone else. GitHub sources add PRs without Slack: per owner (a user or an org), one search per listed author
+   for open non-draft PRs in all its repos or the selected ones, up to 100 per search; they are handled like a PR
+   added by hand (no Slack reaction, never auto-approved), and a later Slack post of the same PR adopts it unless
+   someone else marked that post with :eyes:. Claims cover Slack posts only: a GitHub source still reviews its PRs.
 2. **Decide.** A pure rule chain picks one step per PR from GitHub's state: review, follow up, approve, close,
    escalate to you, or leave alone. The reviewer's own PRs, drafts, PRs someone else already approved, and PRs you
    reviewed by hand are left alone. Approvals by listed bot accounts do not count.
@@ -45,7 +49,7 @@ loses a review nor posts one twice.
   - the claude.ai **Slack** connector,
 
   and the claude.ai **Atlassian** connector for Jira tickets. The app calls the Slack tools under either name, so
-  both work without changes. Another Slack MCP server needs its tool names under Settings → Who & where → Slack channels → Advanced.
+  both work without changes. Another Slack MCP server needs its tool names under Settings → Sources → Slack channels → Advanced.
 - `git`
 
 ## Build and run
@@ -62,7 +66,12 @@ On first launch open **Settings** and fill in:
 - **GitHub:** the reviewer identity (your `gh` login, or a token command), the orgs to review in, and bot accounts
   whose approvals do not count
 - **Slack:** the channels to read, and whose posts count: the allowlist (member IDs, mentions or profile links) or
-  anyone in the channels
+  anyone in the channels. Optional when a GitHub source is set: at least one of the two is required.
+- **Sources:** the Slack settings above and the GitHub sources, each an owner with All or Selected repos (a
+  checklist of its first 100 repos, listed with the reviewer's token) and its PR authors
+  ([screenshot](docs/screenshots/settings-sources.png))
+- **GitHub sources** (`githubSources` in the config file): `owner`, `scope` (`all` or `selected`), `repos` (with
+  `selected`) and `authors`; the Slack PR-author filter is `slack.prAuthors`. Source owners join the orgs.
 - **Review areas:** Off, Comment or Block per area
 - **Mode:** `dry-run` (reviews and records everything, posts nothing) or `live`
 
@@ -83,16 +92,19 @@ yours. The health check reports a directory that does not exist; whether it is l
 
 ### Reviewer identity
 
-**Settings → Who & where → Reviewer identity** picks who posts on GitHub:
+**Settings → Who & where → Reviewer identity** picks who posts on GitHub
+([screenshot](docs/screenshots/settings-who-and-where.png)):
 
-- **GitHub account** (default): a login `gh` is logged in as. The agent is you: your own PRs are left alone, and a
-  review you leave by hand stops the agent on that PR.
+- **GitHub account** (default): a login `gh` is logged in as. The agent is that login: its own PRs are left alone, and
+  a review left by hand as it stops the agent on that PR. When the login is a machine user rather than you, list
+  yourself under **Your logins**: a review you leave by hand on someone else's PR then counts as the reviewer's.
+  Your own PRs are reviewed either way; only the reviewer's are skipped.
 - **Token command**: an executable of yours (path and optional arguments) that prints a GitHub token, for example a
   helper that mints a GitHub App installation token, so reviews come from the app's bot and stay separate from you.
   Every `gh` and `git` call the agent makes, and its cross-repo code search, uses that token as `GH_TOKEN`. Fill in:
   - **Reviewer login**: who the token posts as, e.g. `my-app[bot]`. App tokens cannot look this up, so it is required.
-  - **Owners**: your own GitHub logins. The bot reviews your PRs (it only skips PRs it opened itself), and a review
-    you leave by hand on someone else's PR stops the agent there, as with the account identity.
+  - **Your logins**: your own GitHub logins. A review you leave by hand on someone else's PR stops the agent there,
+    as with the account identity. The bot reviews your PRs either way: it only skips PRs it opened itself.
 
   Re-review requests are not followed with a token command: an app cannot be requested as a reviewer by login.
 

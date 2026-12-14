@@ -74,7 +74,12 @@ public actor TickEngine {
     /// Per Slack window (reset at the next 05:00): links that are not found or forbidden, and what was already reported.
     private var window: Date?
     var unreadable: Set<PRKey> = []
+    /// Slack-linked PRs whose author the Slack PR-author filter does not list; cleared when the filter changes.
+    var authorFiltered: Set<PRKey> = []
+    private var authorFilter: Set<String> = []
     private var reportedReadFailures: Set<PRKey> = []
+    /// GitHub source owners whose search had more hits than one page.
+    private var reportedTruncations: Set<String> = []
     private var reportedReactions: Set<String> = []
     /// Change fingerprints of the active PRs, from the last probe; quick checks read only the PRs whose print moved.
     private var prints: [PRKey: String] = [:]
@@ -122,8 +127,15 @@ public actor TickEngine {
             if window != self.window {
                 self.window = window
                 unreadable = []
+                authorFiltered = []
+                reportedTruncations = []
                 reportedReadFailures = []
                 reportedReactions = []
+            }
+            let filter = Set(config.slack.prAuthors.map { $0.lowercased() })
+            if filter != authorFilter {
+                authorFilter = filter
+                authorFiltered = []
             }
             let viewer = try await deps.github.viewerLogin()
             self.viewer = viewer
@@ -131,8 +143,9 @@ public actor TickEngine {
             await takePrints()
             summary.errors += await reopenReRequested(viewer: viewer, config: config)
             let posts = await dropClaimed(await readSlack(config, &summary), config: config, summary: &summary)
+            let found = await searchGitHub(config, viewer: viewer, &summary)
             var adopted: [PRKey] = []
-            let work = try workList(posts: posts, config: config, adopted: &adopted)
+            let work = try workList(posts: posts, found: found, config: config, adopted: &adopted)
             summary.prsSeen = work.count
             reactions.newTick()
             let processor = PRProcessor(deps: deps, reactions: reactions)
@@ -287,18 +300,49 @@ public actor TickEngine {
         return posts
     }
 
-    /// New listed candidates (a listed post of a hand-added PR is adopted into `adopted`), then every stored PR still in play. Approved, closed and hands-off rows are never re-read.
+    /// One search per GitHub source owner and author; a failed search is a tick error naming the owner, and the rest
+    /// still run. The viewer's own PRs are dropped: GitHub refuses a review on them.
+    private func searchGitHub(_ config: AgentConfig, viewer: String, _ summary: inout TickSummary) async -> [Candidate] {
+        var found: [Candidate] = []
+        for source in config.githubSources {
+            for (author, query) in GitHubDiscovery.queries(source) {
+                do {
+                    let result = try await deps.github.searchPRs(query, first: GitHubDiscovery.pageSize)
+                    if result.total > GitHubDiscovery.pageSize, reportedTruncations.insert(source.owner.lowercased()).inserted {
+                        deps.log?.error("GitHub source \(source.owner): \(result.total) open PRs by \(author), only the first \(GitHubDiscovery.pageSize) are read")
+                    }
+                    found += GitHubDiscovery.candidates(result, source: source)
+                        .filter { $0.poster.caseInsensitiveCompare(viewer) != .orderedSame }
+                } catch is CancellationError {
+                    return found
+                } catch {
+                    fail(&summary, "GitHub source \(source.owner): \(error)")
+                }
+            }
+        }
+        return found
+    }
+
+    /// New listed candidates (a listed post of a hand-added PR is adopted into `adopted`), then GitHub-found PRs no
+    /// post or record holds, then every stored PR still in play. Approved, closed and hands-off rows are never re-read.
     private func workList(
-        posts: [(channel: String, messages: [SlackMessage])], config: AgentConfig, adopted: inout [PRKey]
+        posts: [(channel: String, messages: [SlackMessage])], found: [Candidate], config: AgentConfig, adopted: inout [PRKey]
     ) throws -> [(PRKey, Candidate?)] {
         var work: [(PRKey, Candidate?)] = []
-        for candidate in Discovery.candidates(slack: posts, orgs: config.orgs)
+        for candidate in Discovery.candidates(slack: posts, orgs: config.allOrgs)
         where Discovery.isListed(poster: candidate.poster, config: config) {
             guard !unreadable.contains(candidate.key) else { continue }
             if let record = try deps.state.record(candidate.key) {
                 if record.isAddedByHand, try deps.state.adoptSlackPost(candidate) { adopted.append(candidate.key) }
-            } else {
+            } else if !authorFiltered.contains(candidate.key) {
                 work.append((candidate.key, candidate))
+            }
+        }
+        var taken = Set(work.map(\.0))
+        for candidate in found where !unreadable.contains(candidate.key) && !taken.contains(candidate.key) {
+            if try deps.state.record(candidate.key) == nil {
+                work.append((candidate.key, candidate))
+                taken.insert(candidate.key)
             }
         }
         for key in try deps.state.reopenBotApprovals(bots: config.botLogins) {
@@ -336,6 +380,7 @@ public actor TickEngine {
     private func finished(_ key: PRKey, _ outcome: PRProcessor.Outcome) -> [String] {
         unclaim(key)
         deps.onProcessed?(key)
+        if outcome.authorFiltered { authorFiltered.insert(key) }
         switch outcome.readFailure {
         case .unreadable?:
             unreadable.insert(key)

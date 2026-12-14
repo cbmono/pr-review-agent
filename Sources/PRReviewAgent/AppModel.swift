@@ -34,6 +34,8 @@ final class AppModel {
     private(set) var lookingUp: Set<String> = []
     /// The Claude wait is for an expired login, not a usage limit.
     private(set) var loginExpired = false
+    /// `RepoChecklist.listingKey` → the owner's repos, for the Selected checklist; display only.
+    private(set) var repoListings: [String: RepoListing] = [:]
 
     @ObservationIgnored private let home = FileManager.default.homeDirectoryForCurrentUser
     @ObservationIgnored private let paths: AppPaths
@@ -132,6 +134,39 @@ final class AppModel {
                 log.error("slack names: \(error)")
             }
         }
+    }
+
+    func repoListing(owner: String, draft: SettingsDraft) -> RepoListing? {
+        repoListings[RepoChecklist.listingKey(owner: owner, identity: listingAccess(draft).github.ghIdentity)]
+    }
+
+    /// Lists the owner's repos once per reviewer, as the reviewer the form shows (saved or not); a failed listing is
+    /// tried again on the next call.
+    func listRepos(owner: String, draft: SettingsDraft) {
+        let (github, tools) = listingAccess(draft)
+        let key = RepoChecklist.listingKey(owner: owner, identity: github.ghIdentity)
+        switch repoListings[key] {
+        case .loading?, .loaded?: return
+        case .failed?, nil: break
+        }
+        guard !owner.isEmpty else { return }
+        repoListings[key] = .loading
+        let client = GhGitHub(
+            runner: ProcessRunner(), ghPath: tools.gh, identity: github.ghIdentity,
+            baseEnv: toolEnvironment(home: home.path, tools: tools, ghToken: nil))
+        Task {
+            do {
+                repoListings[key] = .loaded(try await client.repos(owner: owner))
+            } catch {
+                repoListings[key] = .failed("\(error)")
+                log.error("repos of \(owner): \(error)")
+            }
+        }
+    }
+
+    private func listingAccess(_ draft: SettingsDraft) -> (github: GitHubConfig, tools: ToolPaths) {
+        let c = draft.config(base: config)
+        return (c.github.expanded(home: home.path), c.tools.expanded(home: home.path))
     }
 
     func runNow() {
@@ -471,8 +506,8 @@ final class AppModel {
     private func orgSearch() -> OrgSearch? {
         guard let dir = Bundle.main.executableURL?.deletingLastPathComponent() else { return nil }
         let server = dir.appendingPathComponent("pra-org-search").path
-        guard FileManager.default.isExecutableFile(atPath: server), !config.orgs.isEmpty else { return nil }
-        return OrgSearch(serverPath: server, ghPath: config.tools.gh, orgs: config.orgs, tokenCommand: config.github.tokenCommandLine)
+        guard FileManager.default.isExecutableFile(atPath: server), !config.allOrgs.isEmpty else { return nil }
+        return OrgSearch(serverPath: server, ghPath: config.tools.gh, orgs: config.allOrgs, tokenCommand: config.github.tokenCommandLine)
     }
 
     /// The real deps. Model, effort, user and tool paths are read once here.
@@ -566,4 +601,10 @@ final class AppModel {
         default: "\(error)"
         }
     }
+}
+
+enum RepoListing: Equatable {
+    case loading
+    case loaded([String])
+    case failed(String)
 }

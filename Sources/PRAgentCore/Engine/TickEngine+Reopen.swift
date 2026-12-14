@@ -32,7 +32,7 @@ extension TickEngine {
     func reopenReRequested(viewer: String, config: AgentConfig) async -> [String] {
         let requests: [ReviewRequest]
         do {
-            requests = try await deps.github.reviewRequests(orgs: config.orgs, viewer: viewer)
+            requests = try await deps.github.reviewRequests(orgs: config.allOrgs, viewer: viewer)
         } catch {
             deps.log?.error("review requests: \(error)")
             return ["review requests: \(error)"]
