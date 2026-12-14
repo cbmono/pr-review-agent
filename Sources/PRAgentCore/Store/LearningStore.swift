@@ -254,7 +254,10 @@ public final class LearningStore: Sendable {
             let after = head.index(after: i)
             return after == head.endIndex ? next?.isWhitespace ?? true : head[after].isWhitespace
         }
-        if let end = ends.last { return String(head[...end]) }
+        // A sentence end only counts if it keeps a full learner-length text: "Use e.g." must not drop the rest.
+        if let end = ends.last, head.distance(from: head.startIndex, to: end) >= Learning.maxCharacters {
+            return String(head[...end])
+        }
         let words = String(head.prefix(Learning.maxStoredCharacters - 1))
         guard let space = words.lastIndex(where: \.isWhitespace) else { return words + "…" }
         return words[..<space].trimmingCharacters(in: .whitespaces) + "…"

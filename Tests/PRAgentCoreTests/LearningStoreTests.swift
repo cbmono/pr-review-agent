@@ -53,6 +53,14 @@ struct LearningStoreTests {
         #expect(LearningStore.clean(text) == first)
     }
 
+    @Test func test_clean_earlySentenceEnd_keepsTheTextAndCutsAtAWholeWord() {
+        for start in ["Hi. ", "Use e.g. "] {
+            let cut = LearningStore.clean(start + String(repeating: "word ", count: 150))
+            #expect(cut.count > Learning.maxCharacters)
+            #expect(cut.hasSuffix("word…"))
+        }
+    }
+
     @Test func test_clean_withoutSentenceEnd_cutsAtAWholeWordWithEllipsis() {
         let cut = LearningStore.clean(String(repeating: "word ", count: 200))
         #expect(cut.count <= 600)

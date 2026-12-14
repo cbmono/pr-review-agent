@@ -66,6 +66,7 @@ struct LearningsView: View {
         Section {
             TextField("Search", text: $search, prompt: Text("Search text, repo or PR"))
                 .labelsHidden()
+                .multilineTextAlignment(.leading)
             Picker("Group by", selection: $grouping) {
                 ForEach(LearningGrouping.allCases, id: \.self) { Text($0.title).tag($0) }
             }

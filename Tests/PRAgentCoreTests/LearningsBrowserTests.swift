@@ -46,6 +46,17 @@ struct LearningsBrowserTests {
         #expect(s[3].learnings.map(\.id) == [4, 5])
     }
 
+    @Test func test_dateGrouping_mergedLearningCountsOnTheDayItWasMerged() {
+        var merged = learning(1, created: day(7))
+        merged.merges = 1
+        merged.updatedAt = day(16, hour: 9)
+        var edited = learning(2, created: day(7))
+        edited.updatedAt = day(16, hour: 9)
+        let s = sections([merged, edited])
+        #expect(s.map(\.title) == ["Today", "Last week"])
+        #expect(s[0].learnings.map(\.id) == [1])
+    }
+
     @Test func test_repoGrouping_reposAToZThenAllRepos() {
         let all = [
             learning(1, scope: "acme/zeta", created: day(10)), learning(2, scope: Learning.global),

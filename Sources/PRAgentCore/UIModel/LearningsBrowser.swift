@@ -38,10 +38,10 @@ public enum LearningsBrowser {
     public static func sections(
         _ all: [Learning], grouping: LearningGrouping, filter: LearningFilter, now: Date, calendar: Calendar
     ) -> [LearningSection] {
-        let shown = visible(all, filter: filter).sorted { ($0.createdAt, $0.id) > ($1.createdAt, $1.id) }
+        let shown = visible(all, filter: filter).sorted { (learnedAt($0), $0.id) > (learnedAt($1), $1.id) }
         switch grouping {
         case .date:
-            return group(shown, order: nil) { dateBucket($0.createdAt, now: now, calendar: calendar) }
+            return group(shown, order: nil) { dateBucket(learnedAt($0), now: now, calendar: calendar) }
         case .repo:
             // Keyed by full scope so two orgs' repos of the same name stay apart.
             return group(shown, order: scopes(shown)) { $0.scope }.map { LearningSection(id: $0.id, title: scopeLabel($0.id), learnings: $0.learnings) }
@@ -67,6 +67,11 @@ public enum LearningsBrowser {
     /// "acme/monorepo" → "monorepo"; `Learning.global` → "All repos".
     public static func scopeLabel(_ scope: String) -> String {
         scope == Learning.global ? "All repos" : scope.split(separator: "/").last.map(String.init) ?? scope
+    }
+
+    /// When it was last learned: its creation, or its latest merge. Matches the menu's "learned today" count.
+    public static func learnedAt(_ l: Learning) -> Date {
+        l.merges > 0 ? max(l.createdAt, l.updatedAt) : l.createdAt
     }
 
     static let noCategory = "No category"
