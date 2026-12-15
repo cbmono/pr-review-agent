@@ -109,8 +109,8 @@ private func isViewer(_ login: String, _ viewer: String) -> Bool {
 }
 
 /// Whose reviews count as the user's own when the agent did not post them (hand reviews: hands off): the reviewer
-/// identity, and the people behind it (Your logins, with either identity), except on their own PR, where a review is
-/// the author answering threads.
+/// identity, and the people behind it (Your GitHub usernames, with either identity), except on their own PR, where
+/// a review is the author answering threads.
 func isHandReviewer(_ login: String, viewer: String, prAuthor: String, config: AgentConfig) -> Bool {
     isViewer(login, viewer) || (config.github.isOwner(login) && !isViewer(login, prAuthor))
 }

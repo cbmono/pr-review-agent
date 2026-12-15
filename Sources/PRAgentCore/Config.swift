@@ -15,9 +15,9 @@ public struct GitHubConfig: Codable, Equatable, Sendable {
     public var tokenArguments: [String]
     /// Token-command identity: the login the token posts as, e.g. `my-app[bot]`. Installation tokens cannot read it.
     public var reviewerLogin: String
-    /// Your logins: the people behind the reviewer, with either identity. A review they leave by hand on someone else's
-    /// PR stops the agent there, as the reviewer's own does, and their approval is not someone else's. Their own PRs
-    /// are reviewed either way: only the reviewer's are skipped.
+    /// Your GitHub usernames: the people behind the reviewer, with either identity. A review they leave by hand on
+    /// someone else's PR stops the agent there, as the reviewer's own does, and their approval is not someone else's.
+    /// Their own PRs are reviewed either way: only the reviewer's are skipped.
     public var ownerLogins: [String]
 
     public init(

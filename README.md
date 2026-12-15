@@ -96,15 +96,16 @@ yours. The health check reports a directory that does not exist; whether it is l
 ([screenshot](docs/screenshots/settings-who-and-where.png)):
 
 - **GitHub account** (default): a login `gh` is logged in as. The agent is that login: its own PRs are left alone, and
-  a review left by hand as it stops the agent on that PR. When the login is a machine user rather than you, list
-  yourself under **Your logins**: a review you leave by hand on someone else's PR then counts as the reviewer's.
+  a review left by hand as it stops the agent on that PR. When the login is a machine user rather than you, turn
+  on **Reviewer is a machine user** and list yourself under **Your GitHub usernames**: a review you leave by hand on
+  someone else's PR then counts as the reviewer's. With the switch off the list is hidden and saved empty.
   Your own PRs are reviewed either way; only the reviewer's are skipped.
 - **Token command**: an executable of yours (path and optional arguments) that prints a GitHub token, for example a
   helper that mints a GitHub App installation token, so reviews come from the app's bot and stay separate from you.
   Every `gh` and `git` call the agent makes, and its cross-repo code search, uses that token as `GH_TOKEN`. Fill in:
   - **Reviewer login**: who the token posts as, e.g. `my-app[bot]`. App tokens cannot look this up, so it is required.
-  - **Your logins**: your own GitHub logins. A review you leave by hand on someone else's PR stops the agent there,
-    as with the account identity. The bot reviews your PRs either way: it only skips PRs it opened itself.
+  - **Your GitHub usernames**: your own, not an email. A review you leave by hand on someone else's PR stops the agent
+    there, as with the account identity. The bot reviews your PRs either way: it only skips PRs it opened itself.
 
   Re-review requests are not followed with a token command: an app cannot be requested as a reviewer by login.
 

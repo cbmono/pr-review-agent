@@ -34,7 +34,7 @@ struct SettingsView: View {
             switch self {
             case .general: "Mode, schedule and notifications."
             case .sources: "Where PRs to review come from: Slack posts and GitHub searches."
-            case .whoAndWhere: "Who reviews, your logins, and the orgs and bots it knows."
+            case .whoAndWhere: "Who reviews, your GitHub usernames, and the orgs and bots it knows."
             case .autoApprove: "People whose PRs are approved without a review."
             case .review: "The Claude model and what it checks."
             case .limits: "How much runs at once, what is too big to review, and when to stop."
@@ -323,19 +323,27 @@ struct SettingsView: View {
             switch draft.reviewerIdentity {
             case .account:
                 TextField("GitHub user", text: $draft.githubUser)
+                Toggle(isOn: $draft.reviewerIsMachineUser) {
+                    Text("Reviewer is a machine user")
+                    Text("Turn on when the GitHub user above is not your own account.")
+                }
             case .tokenCommand:
                 TextField("Token command", text: $draft.tokenCommand, prompt: Text("/path/to/token-helper"))
                 LabeledContent("Arguments") { orgs(text: $draft.tokenArgumentsText) }
                 TextField("Reviewer login", text: $draft.reviewerLogin, prompt: Text("my-app[bot]"))
             }
-            LabeledContent("Your logins") { orgs(text: $draft.ownerLoginsText) }
+            if draft.showsOwnerLogins {
+                LabeledContent("Your GitHub usernames") { orgs(text: $draft.ownerLoginsText, prompt: "octocat") }
+            }
         } header: {
             Text("Reviewer")
         } footer: {
             help((draft.reviewerIdentity == .account
                  ? "The agent reviews and approves as this GitHub user; gh must be logged in as it. Its own PRs are left alone."
                  : "A token command lets the reviewer post as a GitHub App bot, separate from you. The command (arguments one per line) prints a GitHub token on stdout and exits 0; the token must stay valid for 45 minutes. Reviewer login: who the token posts as.")
-                 + " Your logins: your GitHub logins, one per line, when the reviewer is not you (a machine user or a bot); a review you leave by hand on someone else's PR counts as the reviewer's.")
+                 + (draft.showsOwnerLogins
+                    ? " Your GitHub usernames: one per line, when the reviewer is not you (a machine user or a bot); a review you leave by hand on someone else's PR counts as the reviewer's."
+                    : ""))
         }
         Section {
             orgs(text: $draft.orgsText)
@@ -466,10 +474,19 @@ struct SettingsView: View {
     // MARK: - Pieces
 
     /// A one-per-line editor that reads as part of the grouped form.
-    private func orgs(text: Binding<String>) -> some View {
+    private func orgs(text: Binding<String>, prompt: String? = nil) -> some View {
         TextEditor(text: text)
             .font(.body.monospaced())
             .scrollContentBackground(.hidden)
+            .overlay(alignment: .topLeading) {
+                if let prompt, text.wrappedValue.isEmpty {
+                    Text(prompt)
+                        .font(.body.monospaced())
+                        .foregroundStyle(.tertiary)
+                        .padding(.leading, 5)
+                        .allowsHitTesting(false)
+                }
+            }
             .padding(6)
             .frame(minHeight: 70, maxHeight: 110)
             .background(.quinary, in: RoundedRectangle(cornerRadius: 8, style: .continuous))

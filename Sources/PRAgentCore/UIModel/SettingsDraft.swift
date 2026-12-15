@@ -11,7 +11,13 @@ public struct SettingsDraft: Equatable, Sendable {
     public var orgsText: String
     public var botLoginsText: String
     public var githubUser: String
-    public var reviewerIdentity: ReviewerIdentity
+    public var reviewerIdentity: ReviewerIdentity {
+        didSet {
+            if reviewerIdentity == .account, oldValue != .account, !Self.lines(ownerLoginsText).isEmpty { reviewerIsMachineUser = true }
+        }
+    }
+    /// Account identity: the GitHub user is not the person using the app. Not saved; a saved owner list turns it on.
+    public var reviewerIsMachineUser: Bool
     public var tokenCommand: String
     /// One argument per line.
     public var tokenArgumentsText: String
@@ -51,6 +57,7 @@ public struct SettingsDraft: Equatable, Sendable {
         botLoginsText = c.botLogins.joined(separator: "\n")
         githubUser = c.github.user
         reviewerIdentity = c.github.identity
+        reviewerIsMachineUser = !c.github.ownerLogins.isEmpty
         tokenCommand = c.github.tokenCommand
         tokenArgumentsText = c.github.tokenArguments.joined(separator: "\n")
         reviewerLogin = c.github.reviewerLogin
@@ -80,6 +87,9 @@ public struct SettingsDraft: Equatable, Sendable {
     /// The login the agent posts as with the chosen identity.
     public var reviewer: String { reviewerIdentity == .account ? githubUser : reviewerLogin }
 
+    /// Whether Your GitHub usernames applies. Hidden, its text stays in the form and `config(base:)` saves an empty list.
+    public var showsOwnerLogins: Bool { reviewerIdentity == .tokenCommand || reviewerIsMachineUser }
+
     /// `base` supplies anything the form does not edit.
     public func config(base: AgentConfig) -> AgentConfig {
         var c = base
@@ -96,7 +106,7 @@ public struct SettingsDraft: Equatable, Sendable {
         c.github.tokenCommand = tokenCommand.trimmingCharacters(in: .whitespacesAndNewlines)
         c.github.tokenArguments = Self.lines(tokenArgumentsText)
         c.github.reviewerLogin = reviewerLogin.trimmingCharacters(in: .whitespacesAndNewlines)
-        c.github.ownerLogins = Self.lines(ownerLoginsText)
+        c.github.ownerLogins = showsOwnerLogins ? Self.lines(ownerLoginsText) : []
         c.slack.channels = Self.lines(channelsText)
         c.slack.prAuthors = Self.lines(slackPRAuthorsText)
         c.githubSources = githubSources.map { s in
