@@ -478,12 +478,12 @@ struct SettingsView: View {
         TextEditor(text: text)
             .font(.body.monospaced())
             .scrollContentBackground(.hidden)
-            .overlay(alignment: .topLeading) {
+            .overlay(alignment: .topTrailing) {
                 if let prompt, text.wrappedValue.isEmpty {
                     Text(prompt)
                         .font(.body.monospaced())
                         .foregroundStyle(.tertiary)
-                        .padding(.leading, 5)
+                        .padding(.trailing, 5)
                         .allowsHitTesting(false)
                 }
             }
