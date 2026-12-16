@@ -1,3 +1,4 @@
+import AppKit
 import PRAgentCore
 import SwiftUI
 
@@ -8,6 +9,7 @@ struct SettingsView: View {
     @State private var loaded = SettingsDraft(config: AppModel.shared.config)
     @State private var report: HealthReport?
     @State private var checking = false
+    @State private var copiedCommand: String?
     @State private var pane: Pane = .general
 
     private static let memberHelp = "In Slack open the person's profile, ⋯ → Copy member ID, or copy the link to the profile."
@@ -473,11 +475,23 @@ struct SettingsView: View {
         }
         Section {
             TextField("Config directory", text: $draft.claudeConfigDir, prompt: Text("~/.claude"))
+            let blank = draft.claudeConfigDir.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let command = draft.claudeLoginCommand(home: NSHomeDirectory())
+            LabeledContent("1. In Terminal") {
+                HStack(spacing: 8) {
+                    commandText(command)
+                    if blank { Button("Use this directory") { draft.useSuggestedClaudeConfigDir() } }
+                    Button(copiedCommand == command ? "Copied" : "Copy") { copy(command) }
+                }
+            }
+            LabeledContent("2. In Claude") { commandText("/login") }
+            if blank || draft.claudeConfigDir != loaded.claudeConfigDir {
+                help("The agent uses this login once the field names its directory and you save.")
+            }
         } header: {
             Text("Claude account")
         } footer: {
-            let dir = draft.claudeConfigDir.trimmingCharacters(in: .whitespacesAndNewlines)
-            help("Empty uses your own Claude Code login. To give the agent its own account, pick a directory and log it in once in Terminal: CLAUDE_CONFIG_DIR=\(dir.isEmpty ? "<dir>" : dir) claude, then /login. Set up the Slack and Atlassian connectors, or the Slack plugin, on that account too.")
+            help("Empty uses your own Claude Code login. To give the agent its own account, pick a directory and log it in once with the two steps above. Set up the Slack and Atlassian connectors, or the Slack plugin, on that account too.")
         }
         Section {
             HStack {
@@ -522,6 +536,20 @@ struct SettingsView: View {
         return HStack(spacing: 4) {
             Text(title)
             Text(verbatim: "\(n)").foregroundStyle(.tertiary)
+        }
+    }
+
+    private func commandText(_ text: String) -> some View {
+        Text(verbatim: text).font(.body.monospaced()).foregroundStyle(.tint).textSelection(.enabled)
+    }
+
+    private func copy(_ command: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(command, forType: .string)
+        copiedCommand = command
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            if copiedCommand == command { copiedCommand = nil }
         }
     }
 
