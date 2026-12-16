@@ -209,4 +209,40 @@ struct SettingsDraftTests {
         #expect(d.errors.isEmpty)
         #expect(d.warnings.count == 1)
     }
+
+    @Test func test_canSave_onlyWhenAnEditChangesWhatSaveWrites() {
+        let loaded = SettingsDraft(config: AgentConfig.sample)
+        var d = loaded
+        #expect(!d.canSave(loaded: loaded))
+        d.tickMinutes = 10
+        #expect(d.canSave(loaded: loaded))
+        d.tickMinutes = loaded.tickMinutes
+        #expect(!d.canSave(loaded: loaded))
+        d.tickMinutes = 0
+        #expect(!d.errors.isEmpty)
+        #expect(!d.canSave(loaded: loaded))
+    }
+
+    @Test func test_canSave_machineUserToggle_countsOnlyWhenItChangesTheSavedList() {
+        let loaded = SettingsDraft(config: AgentConfig.sample)
+        var on = loaded
+        on.reviewerIsMachineUser = true
+        #expect(on != loaded)
+        #expect(!on.canSave(loaded: loaded))
+
+        var withList = AgentConfig.sample
+        withList.github.ownerLogins = ["octo-human"]
+        let listLoaded = SettingsDraft(config: withList)
+        var off = listLoaded
+        off.reviewerIsMachineUser = false
+        #expect(off.canSave(loaded: listLoaded))
+
+        var token = AgentConfig.sample
+        token.github = GitHubConfig(identity: .tokenCommand, tokenCommand: "/bin/token", reviewerLogin: "app[bot]", ownerLogins: ["octo-human"])
+        let tokenLoaded = SettingsDraft(config: token)
+        var flipped = tokenLoaded
+        flipped.reviewerIsMachineUser.toggle()
+        #expect(flipped != tokenLoaded)
+        #expect(!flipped.canSave(loaded: tokenLoaded))
+    }
 }
