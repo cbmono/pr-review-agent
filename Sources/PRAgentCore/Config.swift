@@ -116,21 +116,32 @@ public struct GitHubSource: Codable, Equatable, Sendable {
     /// With `.selected` only: repo names without the owner.
     public var repos: [String]
     public var authors: [String]
+    /// The search finds only PRs updated in the last N days; 0 is no limit. Nil until a Settings save writes one, and
+    /// reads as `defaultUpdatedWithinDays` (see `updateLimitDays`).
+    public var updatedWithinDays: Int?
 
-    public init(owner: String = "", scope: RepoScope = .all, repos: [String] = [], authors: [String] = []) {
+    public static let defaultUpdatedWithinDays = 14
+
+    public var updateLimitDays: Int { updatedWithinDays ?? Self.defaultUpdatedWithinDays }
+
+    public init(
+        owner: String = "", scope: RepoScope = .all, repos: [String] = [], authors: [String] = [], updatedWithinDays: Int? = nil
+    ) {
         self.owner = owner
         self.scope = scope
         self.repos = repos
         self.authors = authors
+        self.updatedWithinDays = updatedWithinDays
     }
 
-    private enum CodingKeys: String, CodingKey { case owner, scope, repos, authors }
+    private enum CodingKeys: String, CodingKey { case owner, scope, repos, authors, updatedWithinDays }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         owner = try c.decodeIfPresent(String.self, forKey: .owner) ?? ""
         scope = try c.decodeIfPresent(RepoScope.self, forKey: .scope) ?? .all
         repos = try c.decodeIfPresent([String].self, forKey: .repos) ?? []
         authors = try c.decodeIfPresent([String].self, forKey: .authors) ?? []
+        updatedWithinDays = try c.decodeIfPresent(Int.self, forKey: .updatedWithinDays)
     }
 }
 

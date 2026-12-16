@@ -133,6 +133,12 @@ struct SettingsView: View {
         loaded = draft
     }
 
+    private func save() {
+        guard model.saveSettings(draft, loaded: loaded) else { return }
+        draft = draft.withUpdateLimits()
+        loaded = draft
+    }
+
     private func paneHeader(_ pane: Pane) -> some View {
         HStack(spacing: 12) {
             IconBadge(symbol: pane.symbol, color: pane.color, size: 40, shape: .roundedSquare)
@@ -163,6 +169,9 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(errors, id: \.self) { Notice(symbol: "exclamationmark.triangle.fill", text: $0, color: .red) }
             ForEach(draft.warnings, id: \.self) { Notice(symbol: "info.circle.fill", text: $0, color: .orange) }
+            if let line = model.updateLimitLine {
+                Notice(symbol: "calendar", text: line, color: .blue, action: ("Dismiss", model.dismissUpdateLimitLine))
+            }
             HStack {
                 if draft != loaded {
                     Label("Unsaved changes", systemImage: "circle.fill")
@@ -173,7 +182,7 @@ struct SettingsView: View {
                 Spacer()
                 Button("Revert") { reload() }
                     .disabled(draft == loaded)
-                Button("Save") { if model.saveSettings(draft, loaded: loaded) { loaded = draft } }
+                Button("Save") { save() }
                     .keyboardShortcut(.defaultAction)
                     .disabled(!errors.isEmpty)
             }
@@ -246,7 +255,7 @@ struct SettingsView: View {
         } header: {
             Text("GitHub sources")
         } footer: {
-            help("Each owner is a GitHub user or org; its PRs by the listed authors are found by search each tick, through the reviewer's token. The first tick reviews every open non-draft PR by the listed authors, up to 100 per author per owner.")
+            help("Each owner is a GitHub user or org; its PRs by the listed authors are found by search each tick, through the reviewer's token. The first tick reviews every open non-draft PR by the listed authors updated within the limit, up to 100 per author per owner.")
         }
     }
 
@@ -261,6 +270,15 @@ struct SettingsView: View {
             .pickerStyle(.segmented)
             if source.wrappedValue.scope == .selected { repoChecklist(source) }
             LabeledContent("PR authors") { orgs(text: linesBinding(source.authors)) }
+            LabeledContent {
+                HStack(spacing: 6) {
+                    TextField("Days", value: updateLimitBinding(source), format: .number).labelsHidden().frame(width: 60)
+                    Text("days")
+                }
+            } label: {
+                Text("Only PRs updated in the last")
+                Text("0 is no limit. A PR already tracked stays tracked.")
+            }
         } header: {
             HStack {
                 Text(source.wrappedValue.owner.isEmpty ? "New GitHub owner" : "GitHub · \(source.wrappedValue.owner)")
@@ -306,6 +324,13 @@ struct SettingsView: View {
         Binding(
             get: { draft.githubSources.indices.contains(i) ? draft.githubSources[i] : GitHubSource() },
             set: { if draft.githubSources.indices.contains(i) { draft.githubSources[i] = $0 } })
+    }
+
+    /// Unset until the number is changed, so showing the default is not an edit.
+    private func updateLimitBinding(_ source: Binding<GitHubSource>) -> Binding<Int> {
+        Binding(
+            get: { source.wrappedValue.updateLimitDays },
+            set: { if $0 != source.wrappedValue.updateLimitDays { source.wrappedValue.updatedWithinDays = $0 } })
     }
 
     private func linesBinding(_ items: Binding<[String]>) -> Binding<String> {

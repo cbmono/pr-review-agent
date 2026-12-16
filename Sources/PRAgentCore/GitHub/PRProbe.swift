@@ -52,4 +52,10 @@ public enum PRProbe {
         }
         return out
     }
+
+    /// `updatedAt` as `parse` put it in the fingerprint; nil when GitHub sent none.
+    public static func updatedAt(_ fingerprint: String) -> Date? {
+        let parts = fingerprint.split(separator: "|", omittingEmptySubsequences: false)
+        return parts.count > 2 ? try? Date(String(parts[2]), strategy: .iso8601) : nil
+    }
 }

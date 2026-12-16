@@ -8,6 +8,9 @@ struct GitHubSourcesTests {
     private static let proceso = GitHubSource(
         owner: "proceso-ai", scope: .selected, repos: ["monorepo-apps", "monorepo-services"], authors: ["cbmono"])
 
+    /// The harness clock: 2027-01-15T08:00:00Z.
+    private static let now = Date(timeIntervalSince1970: 1_800_000_000)
+
     private func found(_ keys: [PRKey], author: String = "cbmono", total: Int? = nil) -> PRSearchResult {
         PRSearchResult(prs: keys.map { FoundPR(key: $0, author: author) }, total: total ?? keys.count)
     }
@@ -50,6 +53,19 @@ struct GitHubSourcesTests {
         #expect(source == GitHubSource(owner: "cbmono", scope: .all, repos: [], authors: []))
     }
 
+    @Test func test_config_updateLimit_absentReads14_andStaysAbsentWhenOtherCodeSaves() throws {
+        let url = tmp("no-limit-key.json")
+        try #"{"githubSources":[{"owner":"cbmono","authors":["cbmono"]}]}"#.write(to: url, atomically: true, encoding: .utf8)
+        var c = try AgentConfig.load(from: url, home: "/Users/x")
+        #expect(c.githubSources[0].updatedWithinDays == nil && c.githubSources[0].updateLimitDays == 14)
+        c.autoApprove.enabled = true
+        try c.save(to: url)
+        #expect(try !String(contentsOf: url, encoding: .utf8).contains("updatedWithinDays"))
+        c.githubSources[0].updatedWithinDays = 0
+        try c.save(to: url)
+        #expect(try AgentConfig.load(from: url, home: "/Users/x").githubSources[0].updatedWithinDays == 0)
+    }
+
     @Test func test_allOrgs_isCaseInsensitiveUnionOfOrgsAndSourceOwners() {
         var c = AgentConfig()
         c.orgs = ["acme", "CBMono"]
@@ -90,6 +106,14 @@ struct GitHubSourcesTests {
         ])
     }
 
+    @Test func test_validation_updateLimit_negativeIsRejected_zeroIsNot() {
+        var c = targetConfig()
+        c.githubSources[0].updatedWithinDays = 0
+        #expect(ConfigValidation.errors(c).isEmpty)
+        c.githubSources[0].updatedWithinDays = -1
+        #expect(ConfigValidation.errors(c) == ["Days since the last update for cbmono must be 0 (no limit) or more."])
+    }
+
     @Test func test_warnings_tokenCommandWithSeveralOwners() {
         var c = targetConfig()
         c.github = GitHubConfig(identity: .tokenCommand, tokenCommand: "/bin/token", reviewerLogin: "app[bot]")
@@ -124,19 +148,35 @@ struct GitHubSourcesTests {
 
     @Test func test_queries_onePerOwnerAndAuthor() {
         let two = GitHubSource(owner: "cbmono", scope: .all, authors: ["cbmono", "alice"])
-        #expect(GitHubDiscovery.queries(two).map(\.query) == [
-            "is:pr is:open draft:false author:cbmono user:cbmono",
-            "is:pr is:open draft:false author:alice user:cbmono",
+        #expect(GitHubDiscovery.queries(two, now: Self.now).map(\.query) == [
+            "is:pr is:open draft:false author:cbmono user:cbmono updated:>=2027-01-01",
+            "is:pr is:open draft:false author:alice user:cbmono updated:>=2027-01-01",
         ])
-        #expect(GitHubDiscovery.queries(Self.proceso).map(\.query) == [
-            "is:pr is:open draft:false author:cbmono repo:proceso-ai/monorepo-apps repo:proceso-ai/monorepo-services",
+        #expect(GitHubDiscovery.queries(Self.proceso, now: Self.now).map(\.query) == [
+            "is:pr is:open draft:false author:cbmono repo:proceso-ai/monorepo-apps repo:proceso-ai/monorepo-services updated:>=2027-01-01",
         ])
     }
 
     @Test func test_queries_noneWithoutScopeOrAuthor() {
-        #expect(GitHubDiscovery.queries(GitHubSource(owner: "proceso-ai", scope: .selected, authors: ["cbmono"])).isEmpty)
-        #expect(GitHubDiscovery.queries(GitHubSource(owner: "cbmono", scope: .all, authors: [])).isEmpty)
-        #expect(GitHubDiscovery.queries(GitHubSource(owner: "", scope: .all, authors: ["cbmono"])).isEmpty)
+        #expect(GitHubDiscovery.queries(GitHubSource(owner: "proceso-ai", scope: .selected, authors: ["cbmono"]), now: Self.now).isEmpty)
+        #expect(GitHubDiscovery.queries(GitHubSource(owner: "cbmono", scope: .all, authors: []), now: Self.now).isEmpty)
+        #expect(GitHubDiscovery.queries(GitHubSource(owner: "", scope: .all, authors: ["cbmono"]), now: Self.now).isEmpty)
+    }
+
+    private func query(_ days: Int?, at now: String) throws -> String? {
+        let source = GitHubSource(owner: "cbmono", authors: ["cbmono"], updatedWithinDays: days)
+        return GitHubDiscovery.queries(source, now: try Date(now, strategy: .iso8601)).first?.query
+    }
+
+    @Test func test_queries_updateLimit_isTheUTCDateNDaysBefore_andAbsentForZero() throws {
+        let base = "is:pr is:open draft:false author:cbmono user:cbmono"
+        #expect(try query(0, at: "2026-12-16T01:00:00Z") == base)
+        #expect(try query(nil, at: "2026-12-16T01:00:00Z") == "\(base) updated:>=2026-12-02")
+        #expect(try query(1, at: "2026-12-16T00:00:00Z") == "\(base) updated:>=2026-12-15")
+        #expect(try query(1, at: "2026-12-16T23:59:59Z") == "\(base) updated:>=2026-12-15")
+        #expect(try query(30, at: "2026-12-16T12:00:00Z") == "\(base) updated:>=2026-11-16")
+        #expect(try query(14, at: "2028-03-10T12:00:00Z") == "\(base) updated:>=2028-02-25")
+        #expect(try query(.max, at: "2026-12-16T12:00:00Z") == "\(base) updated:>=1970-01-01")
     }
 
     @Test func test_candidates_filteredToTheSourcesOwnerAndRepos() {
@@ -195,8 +235,8 @@ struct GitHubSourcesTests {
         let mine = [PRKey(owner: "cbmono", repo: "dotfiles", number: 4), PRKey(owner: "cbmono", repo: "site", number: 9)]
         let proceso = [PRKey(owner: "proceso-ai", repo: "monorepo-apps", number: 12), PRKey(owner: "proceso-ai", repo: "monorepo-services", number: 30)]
         h.github.searchResults = [
-            "is:pr is:open draft:false author:cbmono user:cbmono": found(mine),
-            "is:pr is:open draft:false author:cbmono repo:proceso-ai/monorepo-apps repo:proceso-ai/monorepo-services": found(proceso),
+            "is:pr is:open draft:false author:cbmono user:cbmono updated:>=2027-01-01": found(mine),
+            "is:pr is:open draft:false author:cbmono repo:proceso-ai/monorepo-apps repo:proceso-ai/monorepo-services updated:>=2027-01-01": found(proceso),
         ]
         for key in mine + proceso { h.github.snapshots[key] = .fixture(key: key, author: "cbmono") }
         return Set(mine + proceso)
@@ -230,7 +270,7 @@ struct GitHubSourcesTests {
         h.config.slack.channels = ["C1"]
         h.config.autoApprove = AutoApproveConfig(enabled: true, people: ["cbmono"])
         let key = PRKey(owner: "cbmono", repo: "site", number: 9)
-        h.github.searchResults = ["is:pr is:open draft:false author:cbmono user:cbmono": found([key])]
+        h.github.searchResults = ["is:pr is:open draft:false author:cbmono user:cbmono updated:>=2027-01-01": found([key])]
         h.open(key)
         h.reviewer.reviews = [FakeReviewer.approve]
         _ = await h.tick()
@@ -250,7 +290,7 @@ struct GitHubSourcesTests {
         h.config.orgs = ["acme"]
         let key = EngineHarness.key
         h.config.githubSources = [GitHubSource(owner: "acme", authors: ["alice"])]
-        h.github.searchResults = ["is:pr is:open draft:false author:alice user:acme": found([key], author: "alice")]
+        h.github.searchResults = ["is:pr is:open draft:false author:alice user:acme updated:>=2027-01-01": found([key], author: "alice")]
         h.post()
         h.open()
         h.reviewer.reviews = [FakeReviewer.approve]
@@ -263,7 +303,7 @@ struct GitHubSourcesTests {
     @Test func test_tick_trackedGitHubPR_staysTrackedAfterItsSourceIsRemoved() async throws {
         var h = try harness()
         let key = PRKey(owner: "cbmono", repo: "site", number: 9)
-        h.github.searchResults = ["is:pr is:open draft:false author:cbmono user:cbmono": found([key])]
+        h.github.searchResults = ["is:pr is:open draft:false author:cbmono user:cbmono updated:>=2027-01-01": found([key])]
         h.open(key)
         h.reviewer.reviews = [FakeReviewer.approve]
         _ = await h.tick()
@@ -273,6 +313,23 @@ struct GitHubSourcesTests {
         _ = await h.tick()
         #expect(try h.state.record(key)?.state == .approved)
         #expect(h.github.snapshotCalls.filter { $0 == key }.count > reads)
+    }
+
+    @Test func test_tick_trackedPRPastTheUpdateLimit_staysTrackedAndIsReviewed() async throws {
+        let h = try harness()
+        let key = PRKey(owner: "cbmono", repo: "site", number: 9)
+        h.github.searchResults = ["is:pr is:open draft:false author:cbmono user:cbmono updated:>=2027-01-01": found([key])]
+        h.open(key)
+        h.reviewer.reviews = [FakeReviewer.approve, FakeReviewer.approve]
+        _ = await h.tick()
+        #expect(try h.state.record(key)?.reviewedSha == "h1")
+
+        h.advance(40 * 86_400)
+        h.open(key, head: "h2")
+        _ = await h.tick()
+        #expect(h.github.searchCalls.last?.query.hasSuffix("updated:>=2027-02-10") == true)
+        #expect(try h.state.record(key)?.reviewedSha == "h2")
+        #expect(h.reviewer.reviewCalls == 2)
     }
 
     @Test func test_tick_oneOwnersSearchFails_restOfTheTickRuns() async throws {
@@ -290,7 +347,7 @@ struct GitHubSourcesTests {
         let key = PRKey(owner: "cbmono", repo: "site", number: 9)
         h.config.githubSources = [GitHubSource(owner: "cbmono", scope: .all, authors: ["alice", "bob"])]
         h.github.searchErrors = ["author:alice": .command("HTTP 502")]
-        h.github.searchResults = ["is:pr is:open draft:false author:bob user:cbmono": found([key], author: "bob")]
+        h.github.searchResults = ["is:pr is:open draft:false author:bob user:cbmono updated:>=2027-01-01": found([key], author: "bob")]
         h.open(key)
         let summary = await h.tick()
         #expect(summary.errors == ["GitHub source cbmono: command(\"HTTP 502\")"])
@@ -301,7 +358,7 @@ struct GitHubSourcesTests {
         var h = try harness()
         let key = PRKey(owner: "cbmono", repo: "site", number: 9)
         h.config.githubSources = [GitHubSource(owner: "cbmono", scope: .all, authors: ["octo-reviewer"])]
-        h.github.searchResults = ["is:pr is:open draft:false author:octo-reviewer user:cbmono": found([key], author: "Octo-Reviewer")]
+        h.github.searchResults = ["is:pr is:open draft:false author:octo-reviewer user:cbmono updated:>=2027-01-01": found([key], author: "Octo-Reviewer")]
         h.github.snapshots[key] = .fixture(key: key, author: "octo-reviewer")
         _ = await h.tick()
         #expect(try h.state.record(key) == nil)
@@ -314,7 +371,7 @@ struct GitHubSourcesTests {
         h.config.orgs = ["acme"]
         let key = EngineHarness.key
         h.config.githubSources = [GitHubSource(owner: "acme", authors: ["alice"])]
-        h.github.searchResults = ["is:pr is:open draft:false author:alice user:acme": found([key], author: "alice")]
+        h.github.searchResults = ["is:pr is:open draft:false author:alice user:acme updated:>=2027-01-01": found([key], author: "alice")]
         h.open()
         h.reviewer.reviews = [FakeReviewer.approve]
         _ = await h.tick()
@@ -332,7 +389,7 @@ struct GitHubSourcesTests {
     @Test func test_tick_truncatedSearch_logsOncePerWindow() async throws {
         let h = try harness()
         let key = PRKey(owner: "cbmono", repo: "site", number: 9)
-        h.github.searchResults = ["is:pr is:open draft:false author:cbmono user:cbmono": found([key], total: 140)]
+        h.github.searchResults = ["is:pr is:open draft:false author:cbmono user:cbmono updated:>=2027-01-01": found([key], total: 140)]
         h.open(key)
         _ = await h.tick()
         h.advance(300)
@@ -388,7 +445,7 @@ struct GitHubSourcesTests {
         _ = await h.tick()
         #expect(try h.state.record(EngineHarness.key) == nil)
         h.config.githubSources = [GitHubSource(owner: "acme", authors: ["alice"])]
-        h.github.searchResults = ["is:pr is:open draft:false author:alice user:acme": found([EngineHarness.key], author: "alice")]
+        h.github.searchResults = ["is:pr is:open draft:false author:alice user:acme updated:>=2027-01-01": found([EngineHarness.key], author: "alice")]
         h.advance(300)
         _ = await h.tick()
         #expect(try h.state.record(EngineHarness.key)?.isAddedByHand == true)

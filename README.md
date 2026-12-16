@@ -16,9 +16,10 @@ Every few minutes (5 by default) the agent runs one pass:
    A post someone else already marked with :eyes: is skipped, so several people can run the agent on one channel
    without reviewing the same PR twice. An optional Slack PR-author filter (GitHub logins) skips posted PRs by
    anyone else. GitHub sources add PRs without Slack: per owner (a user or an org), one search per listed author
-   for open non-draft PRs in all its repos or the selected ones, up to 100 per search; they are handled like a PR
-   added by hand (no Slack reaction, never auto-approved), and a later Slack post of the same PR adopts it unless
-   someone else marked that post with :eyes:. Claims cover Slack posts only: a GitHub source still reviews its PRs.
+   for open non-draft PRs in all its repos or the selected ones, up to 100 per search, updated in the last 14 days
+   unless the source sets another limit (0 is none; a tracked PR stays tracked whatever its age). They are handled
+   like a PR added by hand (no Slack reaction, never auto-approved), and a later Slack post of the same PR adopts it
+   unless someone else marked that post with :eyes:. Claims cover Slack posts only: a GitHub source still reviews its PRs.
 2. **Decide.** A pure rule chain picks one step per PR from GitHub's state: review, follow up, approve, close,
    escalate to you, or leave alone. The reviewer's own PRs, drafts, PRs someone else already approved, and PRs you
    reviewed by hand are left alone. Approvals by listed bot accounts do not count.
@@ -68,10 +69,12 @@ On first launch open **Settings** and fill in:
 - **Slack:** the channels to read, and whose posts count: the allowlist (member IDs, mentions or profile links) or
   anyone in the channels. Optional when a GitHub source is set: at least one of the two is required.
 - **Sources:** the Slack settings above and the GitHub sources, each an owner with All or Selected repos (a
-  checklist of its first 100 repos, listed with the reviewer's token) and its PR authors
+  checklist of its first 100 repos, listed with the reviewer's token), its PR authors and **Only PRs updated in the
+  last N days**, 14 by default
   ([screenshot](docs/screenshots/settings-sources.png))
 - **GitHub sources** (`githubSources` in the config file): `owner`, `scope` (`all` or `selected`), `repos` (with
-  `selected`) and `authors`; the Slack PR-author filter is `slack.prAuthors`. Source owners join the orgs.
+  `selected`), `authors` and `updatedWithinDays` (14 when absent, 0 for no limit); the Slack PR-author filter is
+  `slack.prAuthors`. Source owners join the orgs.
 - **Review areas:** Off, Comment or Block per area
 - **Mode:** `dry-run` (reviews and records everything, posts nothing) or `live`
 

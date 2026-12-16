@@ -188,6 +188,19 @@ struct SettingsDraftTests {
         ])
     }
 
+    @Test func test_updateLimit_chosenValuesSurvive_andOnlySaveWritesTheDefault() {
+        var c = AgentConfig.sample
+        c.githubSources = [
+            GitHubSource(owner: "zero", authors: ["a"], updatedWithinDays: 0),
+            GitHubSource(owner: "thirty", authors: ["a"], updatedWithinDays: 30),
+            GitHubSource(owner: "unset", authors: ["a"]),
+        ]
+        let d = SettingsDraft(config: c)
+        #expect(d.config(base: c).githubSources.map(\.updatedWithinDays) == [0, 30, nil])
+        #expect(d.config(base: c, loaded: d).githubSources.map(\.updatedWithinDays) == [0, 30, 14])
+        #expect(d.withUpdateLimits().githubSources.map(\.updatedWithinDays) == [0, 30, 14])
+    }
+
     @Test func test_warnings_leaveErrorsEmpty() {
         var c = AgentConfig.sample
         c.github = GitHubConfig(identity: .tokenCommand, tokenCommand: "/bin/token", reviewerLogin: "app[bot]")
