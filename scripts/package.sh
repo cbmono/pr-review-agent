@@ -22,6 +22,7 @@ DIST_DIR="dist"
 APP_DIR="$DIST_DIR/$APP_NAME.app"
 CONTENTS_DIR="$APP_DIR/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
+RESOURCES_DIR="$CONTENTS_DIR/Resources"
 
 echo "==> swift build -c release ${ARCH_ARGS[*]:-}"
 # The ${ARR[@]+"${ARR[@]}"} form (rather than plain "${ARR[@]}") avoids
@@ -37,11 +38,12 @@ BIN_DIR="$(swift build -c release "${ARCH_ARGS[@]+"${ARCH_ARGS[@]}"}" --show-bin
 
 echo "==> Assembling $APP_DIR"
 rm -rf "$APP_DIR"
-mkdir -p "$MACOS_DIR"
+mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 
 cp "$BIN_DIR/$APP_NAME" "$MACOS_DIR/$APP_NAME"
 cp "$BIN_DIR/pra-org-search" "$MACOS_DIR/pra-org-search"
 cp packaging/Info.plist "$CONTENTS_DIR/Info.plist"
+cp packaging/AppIcon.icns "$RESOURCES_DIR/AppIcon.icns"
 
 echo "==> Ad-hoc signing (runs locally, no Developer account needed)"
 codesign --force --deep -s - "$APP_DIR"
