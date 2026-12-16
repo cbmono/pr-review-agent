@@ -36,6 +36,8 @@ final class AppModel {
     private(set) var loginExpired = false
     /// `RepoChecklist.listingKey` → the owner's repos, for the Selected checklist; display only.
     private(set) var repoListings: [String: RepoListing] = [:]
+    /// The line the first save after an upgrade leaves in Settings, until it is dismissed or settings are saved again.
+    private(set) var updateLimitLine: String?
 
     @ObservationIgnored private let home = FileManager.default.homeDirectoryForCurrentUser
     @ObservationIgnored private let paths: AppPaths
@@ -55,6 +57,7 @@ final class AppModel {
     @ObservationIgnored private let activityEvents: AsyncStream<ReviewActivityEvent>
     @ObservationIgnored private let reportActivity: AsyncStream<ReviewActivityEvent>.Continuation
     @ObservationIgnored private var animation: Task<Void, Never>?
+    @ObservationIgnored private var updateLimitCount: Task<Void, Never>?
     // A run was asked for while a tick was in flight; the finishing tick starts it.
     @ObservationIgnored private var runAgain = false
 
@@ -302,11 +305,39 @@ final class AppModel {
             guard confirm(title: "Switch to live?", text: text, button: "Switch to Live", warning: true) else { return false }
         }
         if let now = gate.requestApply(PendingApply(config: new, clearState: switchingToLive)) {
-            return run(now)
+            guard run(now) else { return false }
+        } else {
+            applyPending = true
+            log.info("settings apply pending until the current run ends")
         }
-        applyPending = true
-        log.info("settings apply pending until the current run ends")
+        countOutsideUpdateLimit(new, loaded: loaded)
         return true
+    }
+
+    func dismissUpdateLimitLine() {
+        updateLimitCount?.cancel()
+        updateLimitLine = nil
+    }
+
+    /// Runs after the save and reports through `updateLimitLine`; nothing when every loaded source had its limit.
+    private func countOutsideUpdateLimit(_ new: AgentConfig, loaded: SettingsDraft) {
+        dismissUpdateLimitLine()
+        let sources = UpdateLimitCount.newlyLimited(new.githubSources, loaded: loaded.githubSources)
+        guard !sources.isEmpty, let state else { return }
+        let client = GhGitHub(
+            runner: ProcessRunner(), ghPath: new.tools.gh, identity: new.github.ghIdentity,
+            baseEnv: toolEnvironment(home: home.path, tools: new.tools, ghToken: nil))
+        updateLimitCount = Task {
+            do {
+                let count = await UpdateLimitCount.count(try state.allRecords(), sources: sources, now: Date()) {
+                    try await client.probe($0).compactMapValues(\.updatedAt)
+                }
+                if !Task.isCancelled { updateLimitLine = count.line }
+            } catch {
+                log.error("update limit count: \(error)")
+                updateLimitLine = UpdateLimitCount.unknown.line
+            }
+        }
     }
 
     func healthCheck(_ draft: SettingsDraft) async -> HealthReport {

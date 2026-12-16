@@ -22,6 +22,6 @@ struct PRProbeTests {
          "p1":null}}
         """#
         let prints = try PRProbe.parse(Data(json.utf8), [a, b])
-        #expect(prints == [a: "OPEN|false|2026-12-08T23:26:51Z|abc|4:77|0:-|3:2|SUCCESS"])
+        #expect(prints.mapValues(\.fingerprint) == [a: "OPEN|false|2026-12-08T23:26:51Z|abc|4:77|0:-|3:2|SUCCESS"])
     }
 }

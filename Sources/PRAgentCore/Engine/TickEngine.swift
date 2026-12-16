@@ -218,7 +218,7 @@ public actor TickEngine {
             let keys = try deps.state.records(in: [.new, .changesRequested, .escalated])
                 .filter { $0.state != .escalated || $0.escalation == .stuckThread }
                 .map(\.key)
-            let fresh = keys.isEmpty ? [:] : try await deps.github.probe(keys)
+            let fresh = keys.isEmpty ? [:] : try await deps.github.probe(keys).mapValues(\.fingerprint)
             prints = fresh
             return fresh
         } catch is CancellationError {
@@ -305,7 +305,7 @@ public actor TickEngine {
     private func searchGitHub(_ config: AgentConfig, viewer: String, _ summary: inout TickSummary) async -> [Candidate] {
         var found: [Candidate] = []
         for source in config.githubSources {
-            for (author, query) in GitHubDiscovery.queries(source) {
+            for (author, query) in GitHubDiscovery.queries(source, now: deps.clock()) {
                 do {
                     let result = try await deps.github.searchPRs(query, first: GitHubDiscovery.pageSize)
                     if result.total > GitHubDiscovery.pageSize, reportedTruncations.insert(source.owner.lowercased()).inserted {

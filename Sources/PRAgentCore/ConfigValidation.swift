@@ -71,6 +71,7 @@ public enum ConfigValidation {
             for r in s.repos where r.wholeMatch(of: #/^[A-Za-z0-9._-]+$/#) == nil { out.append("Repo \"\(r)\" of \(owner) is not a valid repo name.") }
             if s.authors.isEmpty { out.append("Add at least one PR author for \(owner).") }
             for a in s.authors where !isLogin(a) { out.append("PR author \"\(a)\" of \(owner) is not a valid GitHub login.") }
+            if s.updateLimitDays < 0 { out.append("Days since the last update for \(owner) must be 0 (no limit) or more.") }
         }
         return out
     }

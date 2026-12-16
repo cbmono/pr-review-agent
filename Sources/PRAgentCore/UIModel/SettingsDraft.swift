@@ -112,7 +112,8 @@ public struct SettingsDraft: Equatable, Sendable {
         c.githubSources = githubSources.map { s in
             GitHubSource(
                 owner: s.owner.trimmingCharacters(in: .whitespacesAndNewlines), scope: s.scope,
-                repos: s.scope == .all ? [] : Self.trimmed(s.repos), authors: Self.trimmed(s.authors))
+                repos: s.scope == .all ? [] : Self.trimmed(s.repos), authors: Self.trimmed(s.authors),
+                updatedWithinDays: s.updatedWithinDays)
         }
         c.autoApprove.enabled = autoApproveEnabled
         c.autoApprove.people = Self.memberIDs(autoApprovePeopleText)
@@ -138,10 +139,17 @@ public struct SettingsDraft: Equatable, Sendable {
     /// What Save writes. Mode and auto-approve can change outside the form while it is open (the menu switch, a
     /// queued apply), so they come from `base` unless the form changed them since it was `loaded`.
     public func config(base: AgentConfig, loaded: SettingsDraft) -> AgentConfig {
-        var c = config(base: base)
+        var c = withUpdateLimits().config(base: base)
         if mode == loaded.mode { c.mode = base.mode }
         if autoApproveEnabled == loaded.autoApproveEnabled { c.autoApprove.enabled = base.autoApprove.enabled }
         return c
+    }
+
+    /// Every GitHub source with its update limit written out, the default where none was chosen.
+    public func withUpdateLimits() -> SettingsDraft {
+        var d = self
+        for i in d.githubSources.indices { d.githubSources[i].updatedWithinDays = d.githubSources[i].updateLimitDays }
+        return d
     }
 
     public var errors: [String] { ConfigValidation.errors(validated) }

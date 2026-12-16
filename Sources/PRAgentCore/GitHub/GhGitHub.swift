@@ -74,8 +74,8 @@ public final class GhGitHub: GitHubAPI, @unchecked Sendable {
     /// Pages of checks past this many stay unread, and the snapshot says so (`checksTruncated`).
     private static let maxCheckPages = 10
 
-    public func probe(_ keys: [PRKey]) async throws -> [PRKey: String] {
-        var out: [PRKey: String] = [:]
+    public func probe(_ keys: [PRKey]) async throws -> [PRKey: PRProbeReading] {
+        var out: [PRKey: PRProbeReading] = [:]
         for start in stride(from: 0, to: keys.count, by: PRProbe.batchSize) {
             let chunk = Array(keys[start..<min(start + PRProbe.batchSize, keys.count)])
             let q = PRProbe.query(chunk)

@@ -129,15 +129,15 @@ final class FakeGitHub: GitHubAPI, @unchecked Sendable {
     private var _probeCalls = 0
     var probeCalls: Int { lock.withLock { _probeCalls } }
     /// A fingerprint of what the real probe reads: head, state, reviews, thread comments and resolves, CI.
-    func probe(_ keys: [PRKey]) async throws -> [PRKey: String] {
+    func probe(_ keys: [PRKey]) async throws -> [PRKey: PRProbeReading] {
         lock.withLock {
             _probeCalls += 1
-            var out: [PRKey: String] = [:]
+            var out: [PRKey: PRProbeReading] = [:]
             for key in keys {
                 guard let s = _snapshots[key] else { continue }
                 let comments = s.threads.map(\.comments.count).reduce(0, +)
                 let resolved = s.threads.filter(\.isResolved).count
-                out[key] = "\(s.lifecycle)|\(s.isDraft)|\(s.headSha)|\(s.reviews.count)|\(comments)|\(resolved)|\(String(describing: s.checksState))"
+                out[key] = PRProbeReading(fingerprint: "\(s.lifecycle)|\(s.isDraft)|\(s.headSha)|\(s.reviews.count)|\(comments)|\(resolved)|\(String(describing: s.checksState))")
             }
             return out
         }
