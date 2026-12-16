@@ -18,8 +18,7 @@ struct HistoryView: View {
     @State private var loadError: String?
     @State private var truncated = false
     @State private var refreshTick = 0
-
-    private let opener = HistoryOpener { NSWorkspace.shared.open($0) }
+    @State private var opener = HistoryOpener(repeatInterval: NSEvent.doubleClickInterval) { NSWorkspace.shared.open($0) }
 
     private static let berlinTime = Date.FormatStyle(timeZone: AnalyticsShaper.berlin).day().month(.abbreviated).hour(.twoDigits(amPM: .omitted)).minute()
 
