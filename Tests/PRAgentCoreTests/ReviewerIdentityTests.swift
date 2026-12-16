@@ -3,7 +3,7 @@ import Testing
 @testable import PRAgentCore
 
 /// Feature: reviews from a separate Claude Code account (CLAUDE_CONFIG_DIR) and a separate GitHub identity (a token
-/// command, e.g. a GitHub App bot, or a machine user's account), with the people behind it in Your logins.
+/// command, e.g. a GitHub App bot, or a machine user's account), with the people behind it in Your GitHub usernames.
 struct ReviewerIdentityTests {
     private static let helper = "/opt/helpers/gh-app-token"
     private static let command = TokenCommand(path: helper, arguments: ["--app", "reviewer"])
@@ -106,13 +106,13 @@ struct ReviewerIdentityTests {
         c.tools.claudeConfigDir = "relative"
         #expect(ConfigValidation.errors(c) == [
             "Token command must be an absolute path.",
-            "Your logins: \"review-app[bot]\" is not a valid GitHub login.",
-            "Your logins: \"not a login\" is not a valid GitHub login.",
+            "Your GitHub usernames: \"review-app[bot]\" is not a valid GitHub login.",
+            "Your GitHub usernames: \"not a login\" is not a valid GitHub login.",
             "Claude config directory must be an absolute path.",
         ])
         c = valid(owners: ["Review-App"])
         c.github.reviewerLogin = "review-app"
-        #expect(ConfigValidation.errors(c) == ["Your logins: \"Review-App\" is the reviewer itself."])
+        #expect(ConfigValidation.errors(c) == ["Your GitHub usernames: \"Review-App\" is the reviewer itself."])
         c.github.reviewerLogin = ""
         #expect(ConfigValidation.errors(c).contains("Add the reviewer login the token posts as, e.g. my-app[bot]."))
     }
@@ -294,7 +294,7 @@ struct ReviewerIdentityTests {
         #expect(decide(.fixture(reviews: [review(1, "octo-human", .commented)]), viewer: "octo-reviewer", config: c) == .handsOff)
     }
 
-    // MARK: - Machine user with Your logins
+    // MARK: - Machine user with Your GitHub usernames
 
     private func machineUserConfig() -> AgentConfig {
         var c = AgentConfig.sample
@@ -332,8 +332,77 @@ struct ReviewerIdentityTests {
         #expect(ConfigValidation.errors(machineUserConfig()).isEmpty)
         var c = machineUserConfig()
         c.github.ownerLogins = ["not a login", "Klaus-QA"]
-        #expect(ConfigValidation.errors(c) == ["Your logins: \"not a login\" is not a valid GitHub login."])
+        #expect(ConfigValidation.errors(c) == ["Your GitHub usernames: \"not a login\" is not a valid GitHub login."])
     }
+
+    @Test(arguments: ["qa@example.com", "@octocat"], [ReviewerIdentity.account, .tokenCommand])
+    func test_validation_yourUsernames_atSign_getsOnlyTheEmailError(value: String, identity: ReviewerIdentity) {
+        var c = identity == .account ? machineUserConfig() : tokenConfig()
+        c.allowlist = ["U01ABCDEF2"]
+        c.tools = c.tools.expanded(home: "/Users/x")
+        c.github.ownerLogins = [value]
+        #expect(ConfigValidation.errors(c) == ["\(value) looks like an email - enter a GitHub username (e.g. octocat)"])
+    }
+
+    // MARK: - Your GitHub usernames in the Settings form
+
+    @Test func test_draft_ownAccount_hidesYourUsernames_untilMachineUserIsOn() {
+        var c = machineUserConfig()
+        c.github.ownerLogins = []
+        var d = SettingsDraft(config: c)
+        #expect(!d.reviewerIsMachineUser && !d.showsOwnerLogins)
+        d.reviewerIsMachineUser = true
+        #expect(d.showsOwnerLogins)
+    }
+
+    @Test func test_draft_savedUsernames_startWithMachineUserOn() {
+        let d = SettingsDraft(config: machineUserConfig())
+        #expect(d.reviewerIsMachineUser && d.showsOwnerLogins)
+        #expect(d.config(base: machineUserConfig()) == machineUserConfig())
+    }
+
+    @Test func test_draft_tokenCommand_showsAndKeepsYourUsernames_withMachineUserOff() {
+        var d = SettingsDraft(config: tokenConfig(owners: []))
+        #expect(!d.reviewerIsMachineUser && d.showsOwnerLogins)
+        d.ownerLoginsText = "octo-human"
+        #expect(!d.reviewerIsMachineUser)
+        #expect(d.config(base: AgentConfig()).github.ownerLogins == ["octo-human"])
+    }
+
+    @Test func test_draft_switchToAccount_turnsMachineUserOn_onlyWithUsernames() {
+        var typed = SettingsDraft(config: tokenConfig(owners: []))
+        typed.ownerLoginsText = "octo-human"
+        typed.reviewerIdentity = .account
+        #expect(typed.reviewerIsMachineUser && typed.showsOwnerLogins)
+        #expect(typed.config(base: AgentConfig()).github.ownerLogins == ["octo-human"])
+
+        var blank = SettingsDraft(config: tokenConfig(owners: []))
+        blank.ownerLoginsText = " \n"
+        blank.reviewerIdentity = .account
+        #expect(!blank.reviewerIsMachineUser && !blank.showsOwnerLogins)
+    }
+
+    @Test func test_draft_machineUserOff_savesNoUsernames_andReportsNoErrorForThem() {
+        var d = SettingsDraft(config: machineUserConfig())
+        d.ownerLoginsText = "a@b.c"
+        #expect(d.errors == ["a@b.c looks like an email - enter a GitHub username (e.g. octocat)"])
+        d.reviewerIsMachineUser = false
+        #expect(d.config(base: machineUserConfig()).github.ownerLogins.isEmpty)
+        #expect(d.errors.isEmpty)
+        #expect(d.ownerLoginsText == "a@b.c")
+    }
+
+    @Test func test_draft_machineUserOn_withNoUsernames_loadsBackOff() {
+        var c = machineUserConfig()
+        c.github.ownerLogins = []
+        var d = SettingsDraft(config: c)
+        d.reviewerIsMachineUser = true
+        let saved = d.config(base: c)
+        #expect(saved == c)
+        #expect(!SettingsDraft(config: saved).reviewerIsMachineUser)
+    }
+
+    // MARK: - Switching identity
 
     @Test func test_validation_switchToAccount_userInYourLogins_keepsSaveEnabled() {
         var c = tokenConfig(owners: ["cbmono"])

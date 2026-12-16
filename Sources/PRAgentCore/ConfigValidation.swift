@@ -22,8 +22,9 @@ public enum ConfigValidation {
             else if login.wholeMatch(of: #/^[A-Za-z0-9-]+(\[bot\])?$/#) == nil { out.append("Reviewer login \"\(login)\" is not a valid GitHub login.") }
         }
         for owner in c.github.ownerLogins {
-            if owner.wholeMatch(of: #/^[A-Za-z0-9-]+$/#) == nil { out.append("Your logins: \"\(owner)\" is not a valid GitHub login.") }
-            else if c.github.identity == .tokenCommand, owner.caseInsensitiveCompare(c.github.reviewer) == .orderedSame { out.append("Your logins: \"\(owner)\" is the reviewer itself.") }
+            if owner.contains("@") { out.append("\(owner) looks like an email - enter a GitHub username (e.g. octocat)") }
+            else if owner.wholeMatch(of: #/^[A-Za-z0-9-]+$/#) == nil { out.append("Your GitHub usernames: \"\(owner)\" is not a valid GitHub login.") }
+            else if c.github.identity == .tokenCommand, owner.caseInsensitiveCompare(c.github.reviewer) == .orderedSame { out.append("Your GitHub usernames: \"\(owner)\" is the reviewer itself.") }
         }
 
         if c.slack.channels.isEmpty && c.githubSources.isEmpty { out.append("Add a Slack channel or a GitHub source.") }
