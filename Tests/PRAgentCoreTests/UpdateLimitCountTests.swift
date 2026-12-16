@@ -73,10 +73,10 @@ struct UpdateLimitCountTests {
         #expect(UpdateLimitCount.unknown.line.contains("unknown"))
     }
 
-    @Test func test_probe_updatedAt_readFromTheFingerprint() throws {
+    @Test func test_probe_returnsUpdatedAt_nilWhenGitHubSentNone() throws {
         let json = #"{"data":{"p0":{"pullRequest":{"state":"OPEN","isDraft":false,"updatedAt":"2026-12-08T23:26:51Z","headRefOid":"abc"}},"p1":{"pullRequest":{"state":"OPEN"}}}}"#
-        let prints = try PRProbe.parse(Data(json.utf8), [key(1), key(2)])
-        #expect(prints.count == 2)
-        #expect(prints.compactMapValues(PRProbe.updatedAt) == [key(1): try Date("2026-12-08T23:26:51Z", strategy: .iso8601)])
+        let readings = try PRProbe.parse(Data(json.utf8), [key(1), key(2)])
+        #expect(readings.count == 2)
+        #expect(readings.compactMapValues(\.updatedAt) == [key(1): try Date("2026-12-08T23:26:51Z", strategy: .iso8601)])
     }
 }

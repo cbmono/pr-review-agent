@@ -330,7 +330,7 @@ final class AppModel {
         updateLimitCount = Task {
             do {
                 let count = await UpdateLimitCount.count(try state.allRecords(), sources: sources, now: Date()) {
-                    try await client.probe($0).compactMapValues(PRProbe.updatedAt)
+                    try await client.probe($0).compactMapValues(\.updatedAt)
                 }
                 if !Task.isCancelled { updateLimitLine = count.line }
             } catch {
