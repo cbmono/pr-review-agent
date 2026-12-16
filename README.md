@@ -84,10 +84,11 @@ On first launch open **Settings** and fill in:
 
 Reviews run on your own Claude Code login (`~/.claude`) unless **Settings → Tools → Claude account** names another
 config directory. Every `claude` run then gets `CLAUDE_CONFIG_DIR=<dir>`, so the agent's usage, plugins and
-connectors are its own. Log that directory in once from a terminal:
+connectors are its own. Log that directory in once from a terminal; the section shows the command with a **Copy**
+button, and with the field blank it suggests `~/.claude-pr-agent` and offers **Use this directory**:
 
 ```sh
-CLAUDE_CONFIG_DIR=~/.claude-reviewer claude   # then type /login
+CLAUDE_CONFIG_DIR=~/.claude-pr-agent claude   # then type /login
 ```
 
 Set up the Slack and Atlassian connectors, or the Slack plugin, on that account too: it does not share them with

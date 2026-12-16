@@ -477,21 +477,20 @@ struct SettingsView: View {
             TextField("Config directory", text: $draft.claudeConfigDir, prompt: Text("~/.claude"))
             let blank = draft.claudeConfigDir.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             let command = draft.claudeLoginCommand(home: NSHomeDirectory())
-            LabeledContent("1. In Terminal") {
-                HStack(spacing: 8) {
-                    commandText(command)
-                    if blank { Button("Use this directory") { draft.useSuggestedClaudeConfigDir() } }
-                    Button(copiedCommand == command ? "Copied" : "Copy") { copy(command) }
-                }
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                step(1, command)
+                Spacer(minLength: 12)
+                if blank { Button("Use this directory") { draft.useSuggestedClaudeConfigDir() } }
+                Button(copiedCommand == command ? "Copied" : "Copy") { copy(command) }
             }
-            LabeledContent("2. In Claude") { commandText("/login") }
+            step(2, "/login")
             if blank || draft.claudeConfigDir != loaded.claudeConfigDir {
                 help("The agent uses this login once the field names its directory and you save.")
             }
         } header: {
             Text("Claude account")
         } footer: {
-            help("Empty uses your own Claude Code login. To give the agent its own account, pick a directory and log it in once with the two steps above. Set up the Slack and Atlassian connectors, or the Slack plugin, on that account too.")
+            help("Empty uses your own Claude Code login. To give the agent its own account, pick a directory and log it in once: run 1 in Terminal, then 2 in the Claude Code it opens. Set up the Slack and Atlassian connectors, or the Slack plugin, on that account too.")
         }
         Section {
             HStack {
@@ -539,8 +538,11 @@ struct SettingsView: View {
         }
     }
 
-    private func commandText(_ text: String) -> some View {
-        Text(verbatim: text).font(.body.monospaced()).foregroundStyle(.tint).textSelection(.enabled)
+    private func step(_ n: Int, _ command: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(verbatim: "\(n).").foregroundStyle(.secondary)
+            Text(verbatim: command).font(.body.monospaced()).foregroundStyle(.tint).textSelection(.enabled)
+        }
     }
 
     private func copy(_ command: String) {
