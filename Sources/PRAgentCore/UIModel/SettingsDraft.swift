@@ -90,6 +90,16 @@ public struct SettingsDraft: Equatable, Sendable {
     /// Whether Your GitHub usernames applies. Hidden, its text stays in the form and `config(base:)` saves an empty list.
     public var showsOwnerLogins: Bool { reviewerIdentity == .tokenCommand || reviewerIsMachineUser }
 
+    /// What the Claude account section shows to run in Terminal; reading it changes nothing.
+    public func claudeLoginCommand(home: String) -> String {
+        ClaudeLogin.command(configDir: claudeConfigDir, home: home)
+    }
+
+    /// The `Use this directory` button: fills a blank field with the directory the login command names.
+    public mutating func useSuggestedClaudeConfigDir() {
+        claudeConfigDir = ClaudeLogin.suggestedDirectory
+    }
+
     /// `base` supplies anything the form does not edit.
     public func config(base: AgentConfig) -> AgentConfig {
         var c = base

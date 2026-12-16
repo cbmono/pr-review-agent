@@ -117,7 +117,7 @@ public struct HealthChecker: Sendable {
     private func checkClaude() async -> CheckLine {
         // Whether that account is logged in only a run can tell; a missing directory means it never was.
         if let dir = config.tools.claudeConfigDir, !directoryExists(dir) {
-            return CheckLine(ok: false, detail: "\(dir) not found: run CLAUDE_CONFIG_DIR=\(dir) claude, then /login")
+            return CheckLine(ok: false, detail: "\(dir) not found: run \(ClaudeLogin.command(configDir: dir, home: NSHomeDirectory())), then /login")
         }
         let inv = ClaudeInvocation(
             prompt: "Return ok true.",
