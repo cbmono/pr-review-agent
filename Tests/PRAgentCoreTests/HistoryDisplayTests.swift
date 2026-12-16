@@ -22,4 +22,18 @@ struct HistoryDisplayTests {
         #expect(row(verdict: "changes").verdictLabel == "changes")
         #expect(row(verdict: nil).verdictLabel == "")
     }
+
+    @Test func test_opener_passes_only_the_clicked_rows_pr_url() {
+        let rows = [("acme", "loopd", 846), ("acme", "loopd", 84), ("other", "loopd", 846)].map { owner, repo, number in
+            var row = row()
+            row.key = PRKey(owner: owner, repo: repo, number: number)
+            return row
+        }
+        var opened: [String] = []
+        let opener = HistoryOpener { opened.append($0.absoluteString) }
+
+        opener.open([rows[0].id], in: rows)
+
+        #expect(opened == ["https://github.com/acme/loopd/pull/846"])
+    }
 }

@@ -8,3 +8,14 @@ extension HistoryStore.HistoryRow {
         return verdict ?? ""
     }
 }
+
+/// Opens History rows on GitHub; the PR cell, the row menu and double-click all call it.
+public struct HistoryOpener {
+    private let openURL: (URL) -> Void
+
+    public init(openURL: @escaping (URL) -> Void) { self.openURL = openURL }
+
+    public func open(_ ids: Set<HistoryStore.HistoryRow.ID>, in rows: [HistoryStore.HistoryRow]) {
+        for row in rows where ids.contains(row.id) { openURL(row.key.url) }
+    }
+}
