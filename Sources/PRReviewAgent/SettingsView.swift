@@ -184,7 +184,7 @@ struct SettingsView: View {
                     .disabled(draft == loaded)
                 Button("Save") { save() }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(!errors.isEmpty)
+                    .disabled(!draft.canSave(loaded: loaded))
             }
             .controlSize(.large)
         }

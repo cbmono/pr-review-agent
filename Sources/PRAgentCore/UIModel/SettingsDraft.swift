@@ -152,6 +152,11 @@ public struct SettingsDraft: Equatable, Sendable {
         return d
     }
 
+    /// Valid, and would write something other than `loaded` does; a draft-only change such as the machine-user toggle does not count.
+    public func canSave(loaded: SettingsDraft) -> Bool {
+        errors.isEmpty && config(base: AgentConfig()) != loaded.config(base: AgentConfig())
+    }
+
     public var errors: [String] { ConfigValidation.errors(validated) }
 
     public var warnings: [String] { ConfigValidation.warnings(validated) }
