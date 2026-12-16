@@ -22,4 +22,39 @@ struct HistoryDisplayTests {
         #expect(row(verdict: "changes").verdictLabel == "changes")
         #expect(row(verdict: nil).verdictLabel == "")
     }
+
+    private func row(_ owner: String, _ repo: String, _ number: Int) -> HistoryStore.HistoryRow {
+        var row = row()
+        row.key = PRKey(owner: owner, repo: repo, number: number)
+        return row
+    }
+
+    @Test @MainActor func test_opener_passes_only_the_clicked_rows_pr_url() {
+        let rows = [row("acme", "loopd", 846), row("acme", "loopd", 84), row("other", "loopd", 846)]
+        var opened: [String] = []
+        let opener = HistoryOpener(repeatInterval: 0.5) { opened.append($0.absoluteString) }
+
+        opener.open([rows[0].id], in: rows)
+
+        #expect(opened == ["https://github.com/acme/loopd/pull/846"])
+    }
+
+    @Test @MainActor func test_opener_drops_the_second_click_of_a_double_click() {
+        let rows = [row("acme", "loopd", 846), row("acme", "loopd", 84)]
+        var now = Date(timeIntervalSince1970: 0)
+        var opened: [String] = []
+        let opener = HistoryOpener(repeatInterval: 0.5, now: { now }) { opened.append($0.lastPathComponent) }
+
+        opener.open([rows[0].id], in: rows)
+        now += 0.2
+        opener.open([rows[0].id], in: rows)
+        #expect(opened == ["846"])
+
+        opener.open([rows[1].id], in: rows)
+        #expect(opened == ["846", "84"])
+
+        now += 1
+        opener.open([rows[1].id], in: rows)
+        #expect(opened == ["846", "84", "84"])
+    }
 }

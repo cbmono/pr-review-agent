@@ -18,6 +18,7 @@ struct HistoryView: View {
     @State private var loadError: String?
     @State private var truncated = false
     @State private var refreshTick = 0
+    @State private var opener = HistoryOpener(repeatInterval: NSEvent.doubleClickInterval) { NSWorkspace.shared.open($0) }
 
     private static let berlinTime = Date.FormatStyle(timeZone: AnalyticsShaper.berlin).day().month(.abbreviated).hour(.twoDigits(amPM: .omitted)).minute()
 
@@ -70,9 +71,13 @@ struct HistoryView: View {
             TableColumn("PR") { (row: Row) in
                 HStack(spacing: 8) {
                     IconBadge(symbol: row.state.symbol, color: row.state.color, size: 18)
-                    Text(verbatim: "\(row.key.repo) #\(row.key.number)").fontWeight(.medium).textSelection(.enabled)
+                    Button { opener.open([row.id], in: rows) } label: {
+                        Text(verbatim: "\(row.key.repo) #\(row.key.number)").fontWeight(.medium)
+                    }
+                    .buttonStyle(.link)
+                    .pointerStyle(.link)
                 }
-                .help(row.key.id)
+                .help(row.key.url.absoluteString)
             }
             .width(min: 170, ideal: 210)
             TableColumn("Title") { (row: Row) in Text(row.title).lineLimit(1) }.width(min: 140, ideal: 200)
@@ -106,9 +111,12 @@ struct HistoryView: View {
         }
         .tableStyle(.inset(alternatesRowBackgrounds: true))
         .contextMenu(forSelectionType: HistoryStore.HistoryRow.ID.self) { ids in
-            if ids.count == 1 { Button("Re-review") { reReview(ids) } }
+            if ids.count == 1 {
+                Button("Open in browser") { opener.open(ids, in: rows) }
+                Button("Re-review") { reReview(ids) }
+            }
         } primaryAction: { ids in
-            for row in rows where ids.contains(row.id) { NSWorkspace.shared.open(row.key.url) }
+            opener.open(ids, in: rows)
         }
         .overlay {
             if let loadError {
