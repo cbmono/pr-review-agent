@@ -257,7 +257,7 @@ struct SettingsView: View {
         } header: {
             Text("GitHub sources")
         } footer: {
-            help("Each owner is a GitHub user or org; its PRs by the listed authors are found by search each tick, through the reviewer's token. The first tick reviews every open non-draft PR by the listed authors updated within the limit, up to 100 per author per owner.")
+            help("Each owner is a GitHub user or org; its PRs by the listed authors are found by search each tick, through the reviewer's token. The first tick reviews every open non-draft PR by the listed authors updated within the limit, up to 100 per author per owner. Someone else's approval does not skip these PRs: only Slack-posted PRs are skipped when someone else approved them.")
         }
     }
 

@@ -152,14 +152,37 @@ public struct StateStore: Sendable {
             [.text(PRState.approved.rawValue), .text(Actor.other.rawValue), .text(HistoryStore.EventKind.approve.rawValue)]
                 + bots.map { .text($0.lowercased()) }
         ).compactMap { $0.string("key").flatMap(PRKey.init(id:)) }
-        for key in keys {
-            guard var record = try record(key) else { continue }
+        return try backToNew(keys.compactMap { try record($0) })
+    }
+
+    /// Open PRs marked approved by someone else before the agent posted any review on them, `found` by a GitHub source
+    /// this tick or added by hand, go back to new when `firstReview` holds, so they get their first review. Returns
+    /// their keys.
+    public func reopenFirstReviews(found: Set<PRKey>, where firstReview: (PRRecord) -> Bool) throws -> [PRKey] {
+        let marks = found.map { _ in "?" }.joined(separator: ",")
+        let keys = try db.query(
+            """
+            SELECT p.key FROM prs p
+            WHERE p.state = ? AND p.approved_by = ? AND p.closed_at IS NULL
+              AND NOT EXISTS (SELECT 1 FROM own_reviews o WHERE o.pr_key = p.key)
+              AND (p.key IN (\(marks))
+                   OR (p.slack_channel = '' AND p.slack_ts = ''
+                       AND EXISTS (SELECT 1 FROM events e WHERE e.pr_key = p.key AND e.kind = ? AND e.target = 'add_pr')))
+            """,
+            [.text(PRState.approved.rawValue), .text(Actor.other.rawValue)] + found.map { .text($0.id) }
+                + [.text(HistoryStore.EventKind.manual.rawValue)]
+        ).compactMap { $0.string("key").flatMap(PRKey.init(id:)) }
+        return try backToNew(keys.compactMap { try record($0) }.filter(firstReview))
+    }
+
+    private func backToNew(_ records: [PRRecord]) throws -> [PRKey] {
+        for var record in records {
             record.state = .new
             record.approvedBy = nil
             record.approvedAt = nil
             try save(record)
         }
-        return keys
+        return records.map(\.key)
     }
 
     /// PRs first seen since `since`, not re-read each tick, with a suggestion not yet acted on.
