@@ -31,6 +31,11 @@ public enum GitHubError: Error, Equatable, Sendable {
     case partialSubmit(reviewId: Int64, reason: String)
 }
 
+/// A repository as the token sees it; `gone` is GitHub's not found, which a lost access reads as too.
+public enum RepoStatus: String, Equatable, Sendable {
+    case active, archived, gone
+}
+
 public protocol GitHubAPI: Sendable {
     func viewerLogin() async throws -> String
     func snapshot(_ key: PRKey) async throws -> PRSnapshot
@@ -53,12 +58,15 @@ public protocol GitHubAPI: Sendable {
     func token() async throws -> String
     /// Merged or closed, and which review threads are outdated: cheaper than a snapshot.
     func status(_ key: PRKey) async throws -> PRStatus
+    /// Throws for anything but a readable repo or GitHub's not found.
+    func repoStatus(owner: String, repo: String) async throws -> RepoStatus
 }
 
 extension GitHubAPI {
     public func probe(_ keys: [PRKey]) async throws -> [PRKey: PRProbeReading] { [:] }
     public func rateLimitRemaining() async throws -> Int? { nil }
     public func searchPRs(_ query: String, first: Int) async throws -> PRSearchResult { PRSearchResult(prs: [], total: 0) }
+    public func repoStatus(owner: String, repo: String) async throws -> RepoStatus { .active }
 
     public func status(_ key: PRKey) async throws -> PRStatus {
         let s = try await snapshot(key)

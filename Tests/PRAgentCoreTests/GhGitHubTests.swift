@@ -105,8 +105,8 @@ struct GhGitHubTests {
     }
 
     @Test func test_repos_oneListingAsTheReviewer() async throws {
-        let (gh, runner) = make { _ in ok(#"{"data":{"repositoryOwner":{"repositories":{"nodes":[{"name":"monorepo-apps"},{"name":"site"}]}}}}"#) }
-        #expect(try await gh.repos(owner: "proceso-ai") == ["monorepo-apps", "site"])
+        let (gh, runner) = make { _ in ok(#"{"data":{"repositoryOwner":{"repositories":{"nodes":[{"name":"monorepo-apps","isArchived":false},{"name":"site","isArchived":true}]}}}}"#) }
+        #expect(try await gh.repos(owner: "proceso-ai") == [ListedRepo(name: "monorepo-apps"), ListedRepo(name: "site", isArchived: true)])
         let calls = runner.calls.filter { !$0.arguments.starts(with: ["auth", "token"]) }
         #expect(calls.map(\.arguments) == [["api", "graphql", "-f", "query=\(RepoListParser.query)", "-f", "o=proceso-ai"]])
         #expect(RepoListParser.query.contains("repositories(first:100,ownerAffiliations:[OWNER],"))
@@ -115,9 +115,23 @@ struct GhGitHubTests {
 
     @Test func test_repos_nullNodes_keepValidNames() async throws {
         let (gh, _) = make { _ in ok(#"{"data":{"repositoryOwner":{"repositories":{"nodes":[null,{"name":"site"}]}}}}"#) }
-        #expect(try await gh.repos(owner: "proceso-ai") == ["site"])
+        #expect(try await gh.repos(owner: "proceso-ai") == [ListedRepo(name: "site")])
         let (none, _) = make { _ in ok(#"{"data":{"repositoryOwner":{"repositories":{"nodes":null}}}}"#) }
         #expect(try await none.repos(owner: "proceso-ai").isEmpty)
+    }
+
+    @Test func test_repoStatus_archivedActiveGone_andOtherFailuresThrow() async throws {
+        let (archived, runner) = make { _ in ok("true\n") }
+        #expect(try await archived.repoStatus(owner: "o", repo: "r") == .archived)
+        #expect(runner.calls.last?.arguments == ["api", "repos/o/r", "--jq", ".archived"])
+        let (active, _) = make { _ in ok("false\n") }
+        #expect(try await active.repoStatus(owner: "o", repo: "r") == .active)
+        let (gone, _) = make { _ in CommandResult(exitCode: 1, stdout: Data(), stderr: "gh: Not Found (HTTP 404)") }
+        #expect(try await gone.repoStatus(owner: "o", repo: "r") == .gone)
+        let (forbidden, _) = make { _ in CommandResult(exitCode: 1, stdout: Data(), stderr: "gh: Forbidden (HTTP 403)") }
+        await #expect(throws: GitHubError.auth("gh: Forbidden (HTTP 403)")) { try await forbidden.repoStatus(owner: "o", repo: "r") }
+        let (offline, _) = make { _ in CommandResult(exitCode: 1, stdout: Data(), stderr: "dial tcp: no such host") }
+        await #expect(throws: GitHubError.command("dial tcp: no such host")) { try await offline.repoStatus(owner: "o", repo: "r") }
     }
 
     @Test func test_repos_unknownOwner_throws() async throws {

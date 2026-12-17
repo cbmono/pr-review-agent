@@ -157,9 +157,16 @@ final class AppModel {
         let client = GhGitHub(
             runner: ProcessRunner(), ghPath: tools.gh, identity: github.ghIdentity,
             baseEnv: toolEnvironment(home: home.path, tools: tools, ghToken: nil))
+        let selected = draft.githubSources.filter { $0.owner.caseInsensitiveCompare(owner) == .orderedSame }.flatMap(\.repos)
         Task {
             do {
-                repoListings[key] = .loaded(try await client.repos(owner: owner))
+                let listed = try await client.repos(owner: owner)
+                var statuses = Dictionary(
+                    listed.map { ($0.name.lowercased(), $0.isArchived ? RepoStatus.archived : .active) }, uniquingKeysWith: { a, _ in a })
+                for repo in selected where statuses[repo.lowercased()] == nil {
+                    statuses[repo.lowercased()] = try? await client.repoStatus(owner: owner, repo: repo)
+                }
+                repoListings[key] = .loaded(listed.map(\.name), statuses: statuses)
             } catch {
                 repoListings[key] = .failed("\(error)")
                 log.error("repos of \(owner): \(error)")
@@ -636,6 +643,6 @@ final class AppModel {
 
 enum RepoListing: Equatable {
     case loading
-    case loaded([String])
+    case loaded([String], statuses: [String: RepoStatus])
     case failed(String)
 }

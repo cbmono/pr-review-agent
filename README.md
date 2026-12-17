@@ -16,10 +16,13 @@ Every few minutes (5 by default) the agent runs one pass:
    A post someone else already marked with :eyes: is skipped, so several people can run the agent on one channel
    without reviewing the same PR twice. An optional Slack PR-author filter (GitHub logins) skips posted PRs by
    anyone else. GitHub sources add PRs without Slack: per owner (a user or an org), one search per listed author
-   for open non-draft PRs in all its repos or the selected ones, up to 100 per search, updated in the last 14 days
+   for open non-draft PRs in all its repos or the selected ones (archived repos never), up to 100 per search, updated in the last 14 days
    unless the source sets another limit (0 is none; a tracked PR stays tracked whatever its age). They are handled
    like a PR added by hand (no Slack reaction, never auto-approved), and a later Slack post of the same PR adopts it
    unless someone else marked that post with :eyes:. Claims cover Slack posts only: a GitHub source still reviews its PRs.
+   A tracked PR whose repo is archived, or reads as not found, is closed out unreviewed as `skipped: repo archived`
+   or `skipped: repo deleted` in History; when two or more repos read as not found in one run, none is closed and the
+   run reports an error, since a lost access reads the same. Re-review, or a GitHub-source hit, brings one back.
 2. **Decide.** A pure rule chain picks one step per PR from GitHub's state: review, follow up, approve, close,
    escalate to you, or leave alone. The reviewer's own PRs, drafts, PRs someone else already approved, and PRs you
    reviewed by hand are left alone. Approvals by listed bot accounts do not count.
@@ -69,7 +72,8 @@ On first launch open **Settings** and fill in:
 - **Slack:** the channels to read, and whose posts count: the allowlist (member IDs, mentions or profile links) or
   anyone in the channels. Optional when a GitHub source is set: at least one of the two is required.
 - **Sources:** the Slack settings above and the GitHub sources, each an owner with All or Selected repos (a
-  checklist of its first 100 repos, listed with the reviewer's token), its PR authors and **Only PRs updated in the
+  checklist of its first 100 repos, listed with the reviewer's token; a selected repo that is archived or not found is
+  marked and stays selected until unticked), its PR authors and **Only PRs updated in the
   last N days**, 14 by default
   ([screenshot](docs/screenshots/settings-sources.png))
 - **GitHub sources** (`githubSources` in the config file): `owner`, `scope` (`all` or `selected`), `repos` (with

@@ -188,8 +188,17 @@ public final class GhGitHub: GitHubAPI, @unchecked Sendable {
         catch { throw GitHubError.decode("\(error)") }
     }
 
+    public func repoStatus(owner: String, repo: String) async throws -> RepoStatus {
+        do {
+            let out = try await gh(["api", "repos/\(owner)/\(repo)", "--jq", ".archived"])
+            return out.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines) == "true" ? .archived : .active
+        } catch GitHubError.command(let message) where message.lowercased().contains("http 404") {
+            return .gone
+        }
+    }
+
     /// The first 100 repos the user or org owns that the token can see, by name; not those it only collaborates on.
-    public func repos(owner: String) async throws -> [String] {
+    public func repos(owner: String) async throws -> [ListedRepo] {
         let out = try await gh(["api", "graphql", "-f", "query=\(RepoListParser.query)", "-f", "o=\(owner)"])
         do { return try RepoListParser.parse(out.stdout, owner: owner) }
         catch let error as GitHubError { throw error }

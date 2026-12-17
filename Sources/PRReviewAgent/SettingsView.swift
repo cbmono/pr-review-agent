@@ -309,13 +309,18 @@ struct SettingsView: View {
         case .loaded?, nil:
             EmptyView()
         }
-        let listed: [String] = if case .loaded(let names)? = listing { names } else { [] }
-        ForEach(RepoChecklist.rows(listed: listed, selected: source.wrappedValue.repos), id: \.name) { row in
+        let (listed, statuses): ([String], [String: RepoStatus]) =
+            if case .loaded(let names, let statuses)? = listing { (names, statuses) } else { ([], [:]) }
+        ForEach(RepoChecklist.rows(listed: listed, selected: source.wrappedValue.repos, statuses: statuses), id: \.name) { row in
             Toggle(isOn: Binding(
                 get: { row.checked },
                 set: { _ in source.wrappedValue.repos = RepoChecklist.toggled(row.name, in: source.wrappedValue.repos) })
             ) {
-                Text(row.listed ? row.name : "\(row.name) (not in the listing)")
+                if row.warning != nil {
+                    Label(row.label, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                } else {
+                    Text(row.label)
+                }
             }
             .toggleStyle(.checkbox)
         }

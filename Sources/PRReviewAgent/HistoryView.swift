@@ -99,7 +99,9 @@ struct HistoryView: View {
                 TableColumn("State") { (row: Row) in
                     HStack(spacing: 4) {
                         Pill(text: row.state.label, color: row.state.color)
-                        if row.closedAt != nil, row.state != .closed {
+                        if let skip = row.skipReason {
+                            Pill(text: skip.label, color: .gray)
+                        } else if row.closedAt != nil, row.state != .closed {
                             Pill(text: row.merged ? "Merged" : "Closed", color: row.merged ? .indigo : .gray)
                         } else if row.state == .closed, row.merged {
                             Pill(text: "Merged", color: .indigo)

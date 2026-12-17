@@ -14,7 +14,7 @@ public enum GitHubDiscovery {
         }
         guard !source.owner.isEmpty, !scope.isEmpty else { return [] }
         let updated = updatedSince(source, now: now).map { " updated:>=\($0.formatted(.iso8601.year().month().day()))" } ?? ""
-        return source.authors.filter { !$0.isEmpty }.map { ($0, "is:pr is:open draft:false author:\($0) \(scope)\(updated)") }
+        return source.authors.filter { !$0.isEmpty }.map { ($0, "is:pr is:open draft:false archived:false author:\($0) \(scope)\(updated)") }
     }
 
     /// Start of the UTC day `updateLimitDays` before `now`, never before 1970; nil without a limit.

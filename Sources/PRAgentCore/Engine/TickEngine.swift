@@ -340,9 +340,15 @@ public actor TickEngine {
         }
         var taken = Set(work.map(\.0))
         for candidate in found where !unreadable.contains(candidate.key) && !taken.contains(candidate.key) {
-            if try deps.state.record(candidate.key) == nil {
+            guard let record = try deps.state.record(candidate.key) else {
                 work.append((candidate.key, candidate))
                 taken.insert(candidate.key)
+                continue
+            }
+            if record.state == .closed, let skip = record.skipReason, claim(record.key) {
+                defer { unclaim(record.key) }
+                try reopen(record, actor: .agent)
+                deps.log?.info("\(record.key.id) found by a GitHub source again: \(skip.label) undone")
             }
         }
         for key in try deps.state.reopenBotApprovals(bots: config.botLogins) {
@@ -358,10 +364,12 @@ public actor TickEngine {
     private func process(_ work: [(PRKey, Candidate?)], processor: PRProcessor, viewer: String, config: AgentConfig) async -> [String] {
         let limit = max(1, config.limits.parallelRuns)
         var errors: [String] = []
+        var gone: [PRKey] = []
         await withTaskGroup(of: (PRKey, PRProcessor.Outcome).self) { group in
             var active = 0
             for (key, candidate) in work {
                 if active >= limit, let done = await group.next() {
+                    if done.1.goneRepo { gone.append(done.0) }
                     errors += finished(done.0, done.1)
                     active -= 1
                 }
@@ -372,8 +380,40 @@ public actor TickEngine {
                     (key, await processor.process(key, candidate: candidate, viewer: viewer, config: config))
                 }
             }
-            for await (key, outcome) in group { errors += finished(key, outcome) }
+            for await (key, outcome) in group {
+                if outcome.goneRepo { gone.append(key) }
+                errors += finished(key, outcome)
+            }
         }
+        return errors + (await closeGone(gone))
+    }
+
+    /// One repo read as gone is closed out, with one notification. Two or more in one pass read as a lost access
+    /// (GitHub says not found for both), so none is closed and one tick error says so.
+    private func closeGone(_ keys: [PRKey]) async -> [String] {
+        let repos = Set(keys.map { "\($0.owner)/\($0.repo)" }).sorted()
+        guard let repo = repos.first else { return [] }
+        guard repos.count == 1 else {
+            let message = "\(repos.count) repos read as not found (\(repos.joined(separator: ", "))): none closed; check the reviewer's access"
+            deps.log?.error(message)
+            return [message]
+        }
+        var closed = 0
+        var errors: [String] = []
+        for key in keys where claim(key) {
+            defer { unclaim(key) }
+            do {
+                try deps.state.skip(key, .repoDeleted, at: deps.clock(), log: deps.log)
+                closed += 1
+            } catch {
+                fail(&errors, "\(key.id): \(error)")
+            }
+        }
+        guard closed > 0, let url = URL(string: "https://github.com/\(repo)") else { return errors }
+        await deps.writer.notify(AgentNotification(
+            id: SkipReason.repoDeleted.rawValue, title: "Repo not found: \(repo)",
+            body: "\(closed) PR\(closed == 1 ? "" : "s") closed as \(SkipReason.repoDeleted.label). Re-review brings one back.",
+            url: url), key: nil)
         return errors
     }
 
@@ -393,8 +433,12 @@ public actor TickEngine {
     }
 
     private func fail(_ summary: inout TickSummary, _ message: String) {
+        fail(&summary.errors, message)
+    }
+
+    private func fail(_ errors: inout [String], _ message: String) {
         deps.log?.error(message)
-        summary.errors.append(message)
+        errors.append(message)
     }
 
     private func finish(_ tickId: Int64, _ summary: TickSummary) {
@@ -440,6 +484,19 @@ extension StateStore {
     func isLoginExpired(now: Date) throws -> Bool {
         guard let until = try usageLimitedUntil(), now < until else { return false }
         return try cursor(Cursor.waitReason) == "login"
+    }
+
+    /// Closes a tracked PR out unreviewed: no Claude run, no failure counted. Re-review or a GitHub-source hit reopens it.
+    func skip(_ key: PRKey, _ reason: SkipReason, at now: Date, log: FileLog?) throws {
+        guard var record = try record(key), record.state != .closed else { return }
+        record.state = .closed
+        record.closedAt = now
+        record.merged = false
+        record.skipReason = reason
+        record.lastError = nil
+        try save(record)
+        try setCursor(Cursor.headSeen(key), nil)
+        log?.info("\(key.id) \(reason.label)")
     }
 
     /// When the PR was last reopened for a re-review; nil when it never was.

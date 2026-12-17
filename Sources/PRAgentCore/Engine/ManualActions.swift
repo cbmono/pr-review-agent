@@ -125,6 +125,7 @@ extension TickEngine {
             let viewer = try await self.deps.github.viewerLogin()
             guard snapshot.lifecycle == .open else { throw ManualActionError.notAllowed("PR is \(snapshot.lifecycle.rawValue)") }
             guard !snapshot.isDraft else { throw ManualActionError.notAllowed("PR is a draft") }
+            guard !snapshot.isArchived else { throw ManualActionError.notAllowed("repo is archived") }
             guard snapshot.author.caseInsensitiveCompare(viewer) != .orderedSame else {
                 throw ManualActionError.notAllowed("PR is yours")
             }

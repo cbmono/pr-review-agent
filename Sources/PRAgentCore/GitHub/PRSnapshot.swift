@@ -64,6 +64,8 @@ public struct PRSnapshot: Equatable, Sendable {
     public var checksCursor: String? = nil
     /// When it was merged, or closed without a merge; nil while open.
     public var closedAt: Date? = nil
+    /// The repo is archived: read-only, so no review can be posted.
+    public var isArchived = false
 }
 
 /// What happened to a PR after review, read without the rest of the snapshot.
@@ -85,6 +87,7 @@ public enum PRSnapshotParser {
     public static let query = """
     query($owner: String!, $repo: String!, $number: Int!) {
       repository(owner: $owner, name: $repo) {
+        isArchived
         pullRequest(number: $number) {
           title body author { login } state isDraft headRefOid baseRefOid baseRefName mergedAt closedAt
           statusCheckRollup { state }
@@ -121,7 +124,8 @@ public enum PRSnapshotParser {
     }
 
     public static func parse(_ data: Data, key: PRKey) throws -> PRSnapshot {
-        guard let pr = try decoder().decode(Response.self, from: data).data.repository.pullRequest else {
+        let repository = try decoder().decode(Response.self, from: data).data.repository
+        guard let pr = repository.pullRequest else {
             throw DecodingError.valueNotFound(PullRequest.self, .init(codingPath: [], debugDescription: "pullRequest is null"))
         }
         guard let commit = pr.commits.nodes.first?.commit else {
@@ -151,7 +155,8 @@ public enum PRSnapshotParser {
             threadsTruncated: pr.reviewThreads.pageInfo.hasPreviousPage,
             checksState: pr.statusCheckRollup?.outcome,
             checksCursor: more ? contexts?.pageInfo.endCursor : nil,
-            closedAt: pr.mergedAt ?? pr.closedAt
+            closedAt: pr.mergedAt ?? pr.closedAt,
+            isArchived: repository.isArchived ?? false
         )
     }
 
@@ -194,7 +199,7 @@ public enum PRSnapshotParser {
 
     private struct Response: Decodable {
         struct Data: Decodable { let repository: Repository }
-        struct Repository: Decodable { let pullRequest: PullRequest? }
+        struct Repository: Decodable { let isArchived: Bool?; let pullRequest: PullRequest? }
         let data: Data
     }
     private struct Login: Decodable { let login: String }

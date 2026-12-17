@@ -41,8 +41,8 @@ public struct StateStore: Sendable {
             INSERT OR REPLACE INTO prs(key, owner, repo, number, title, author, slack_channel, slack_ts,
                 state, previous_state, escalation, escalated_thread_id, reviewed_sha, rounds, diff_lines,
                 last_seen_comment_id, first_seen_at, approved_at, approved_by, auto_approved, closed_at,
-                merged, failures, last_error, display_author)
-            VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                merged, failures, last_error, display_author, skip_reason)
+            VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             [.text(r.key.id), .text(r.key.owner), .text(r.key.repo), .int(Int64(r.key.number)),
              .text(r.title), .text(r.author), .text(r.slackChannel), .text(r.slackTs),
@@ -51,7 +51,8 @@ public struct StateStore: Sendable {
              r.diffLines.map { .int(Int64($0)) } ?? .null, .int(r.lastSeenCommentId),
              .date(r.firstSeenAt), .date(r.approvedAt), .string(r.approvedBy?.rawValue),
              .int(r.autoApproved ? 1 : 0), .date(r.closedAt), .int(r.merged ? 1 : 0),
-             .int(Int64(r.failures)), .string(r.lastError), .string(r.displayAuthor)])
+             .int(Int64(r.failures)), .string(r.lastError), .string(r.displayAuthor),
+             .string(r.skipReason?.rawValue)])
     }
 
     public func records(in states: Set<PRState>) throws -> [PRRecord] {
@@ -272,6 +273,7 @@ public struct StateStore: Sendable {
             approvedAt: row.date("approved_at"), approvedBy: row.string("approved_by").flatMap(Actor.init(rawValue:)),
             autoApproved: (row.int("auto_approved") ?? 0) != 0, closedAt: row.date("closed_at"),
             merged: (row.int("merged") ?? 0) != 0, failures: Int(row.int("failures") ?? 0),
-            lastError: row.string("last_error"), displayAuthor: row.string("display_author"))
+            lastError: row.string("last_error"), displayAuthor: row.string("display_author"),
+            skipReason: row.string("skip_reason").flatMap(SkipReason.init(rawValue:)))
     }
 }

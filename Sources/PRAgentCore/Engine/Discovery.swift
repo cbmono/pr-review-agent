@@ -22,7 +22,7 @@ public enum Discovery {
     }
 
     public static func isEligible(_ s: PRSnapshot) -> Bool {
-        s.lifecycle == .open && !s.isDraft
+        s.lifecycle == .open && !s.isDraft && !s.isArchived
     }
 
     public static func isAutoApprove(poster: String, config: AgentConfig) -> Bool {

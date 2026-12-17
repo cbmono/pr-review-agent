@@ -29,6 +29,8 @@ struct PRProcessor: Sendable {
         var readFailure: ReadFailure?
         /// A Slack-linked PR with no stored row whose author the Slack PR-author filter does not list.
         var authorFiltered = false
+        /// A tracked PR whose repo reads as gone; the engine decides whether it is closed out (`closeGone`).
+        var goneRepo = false
     }
 
     enum ReadFailure: Sendable {
@@ -55,6 +57,12 @@ struct PRProcessor: Sendable {
         } catch is CancellationError {
             return Outcome()
         } catch {
+            if candidate == nil, Self.isNotFound(error), let skip = await repoSkip(key) {
+                guard skip == .repoArchived else { return Outcome(goneRepo: true) }
+                do { try deps.state.skip(key, skip, at: deps.clock(), log: deps.log) }
+                catch { return Outcome(errors: [failed(key, error)]) }
+                return Outcome()
+            }
             let kind: ReadFailure? = candidate == nil ? nil : Self.isUnreadable(error) ? .unreadable : .transient
             return Outcome(errors: [failed(key, error)], readFailure: kind)
         }
@@ -112,17 +120,35 @@ struct PRProcessor: Sendable {
         return message
     }
 
-    /// GraphQL "Could not resolve to a …" / NOT_FOUND, HTTP 404, or HTTP 403 that is not a rate limit.
-    /// A token-wide auth failure (401, no token) is not about the PR, so it never counts.
+    /// Not found or forbidden (HTTP 403 that is not a rate limit). A token-wide auth failure (401, no token) is not
+    /// about the PR, so it never counts.
     static func isUnreadable(_ error: Error) -> Bool {
-        let text: String
-        switch error {
-        case GitHubError.command(let t), GitHubError.auth(let t): text = t
-        default: return false
-        }
-        let lower = text.lowercased()
-        if lower.contains("could not resolve to a") || text.contains("NOT_FOUND") || lower.contains("http 404") { return true }
+        if isNotFound(error) { return true }
+        guard let lower = errorText(error)?.lowercased() else { return false }
         return lower.contains("http 403") && lower.firstMatch(of: #/rate[ -]?limit/#) == nil
+    }
+
+    /// GraphQL "Could not resolve to a …" / NOT_FOUND, or HTTP 404.
+    static func isNotFound(_ error: Error) -> Bool {
+        guard let text = errorText(error) else { return false }
+        let lower = text.lowercased()
+        return lower.contains("could not resolve to a") || text.contains("NOT_FOUND") || lower.contains("http 404")
+    }
+
+    private static func errorText(_ error: Error) -> String? {
+        switch error {
+        case GitHubError.command(let t), GitHubError.auth(let t): t
+        default: nil
+        }
+    }
+
+    /// The second read after a not found: nil when the repo is readable and not archived, or cannot be read either.
+    private func repoSkip(_ key: PRKey) async -> SkipReason? {
+        switch try? await deps.github.repoStatus(owner: key.owner, repo: key.repo) {
+        case .archived?: .repoArchived
+        case .gone?: .repoDeleted
+        case .active?, nil: nil
+        }
     }
 
     /// False when the Slack PR-author filter drops a new Slack-linked PR.
@@ -131,6 +157,10 @@ struct PRProcessor: Sendable {
         var record: PRRecord
         if let stored = try deps.state.record(key) {
             record = stored
+            if snapshot.isArchived {
+                try deps.state.skip(key, .repoArchived, at: now, log: deps.log)
+                return true
+            }
             if record.title != snapshot.title || record.displayAuthor != snapshot.author {
                 record.title = snapshot.title
                 record.displayAuthor = snapshot.author

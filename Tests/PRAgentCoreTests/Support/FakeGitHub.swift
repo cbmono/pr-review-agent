@@ -185,6 +185,30 @@ final class FakeGitHub: GitHubAPI, @unchecked Sendable {
         }
     }
 
+    private var _repoStatuses: [String: RepoStatus] = [:]
+    private var _repoStatusErrors: [String: GitHubError] = [:]
+    private var _repoStatusCalls: [String] = []
+    /// By `owner/repo`; a repo with no entry reads active.
+    var repoStatuses: [String: RepoStatus] {
+        get { lock.withLock { _repoStatuses } }
+        set { lock.withLock { _repoStatuses = newValue } }
+    }
+    /// Thrown by every `repoStatus` call for the `owner/repo` while set.
+    var repoStatusErrors: [String: GitHubError] {
+        get { lock.withLock { _repoStatusErrors } }
+        set { lock.withLock { _repoStatusErrors = newValue } }
+    }
+    var repoStatusCalls: [String] { lock.withLock { _repoStatusCalls } }
+
+    func repoStatus(owner: String, repo: String) async throws -> RepoStatus {
+        try lock.withLock {
+            let slug = "\(owner)/\(repo)"
+            _repoStatusCalls.append(slug)
+            if let error = _repoStatusErrors[slug] { throw error }
+            return _repoStatuses[slug] ?? .active
+        }
+    }
+
     func searchPRs(_ query: String, first: Int) async throws -> PRSearchResult {
         try lock.withLock {
             _searchCalls.append((query, first))
