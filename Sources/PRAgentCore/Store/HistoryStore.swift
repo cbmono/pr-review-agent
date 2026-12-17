@@ -105,13 +105,15 @@ public struct HistoryStore: Sendable {
         public var closedAt: Date?
         public var merged: Bool
         public var skipReason: SkipReason?
+        /// Why the last run failed, for a `runFailures` PR (`FailureReason.line`).
+        public var failure: String?
         public var id: String { key.id }
 
         public init(
             key: PRKey, title: String, author: String, verdict: String?, rounds: Int, claudeRuns: Int,
             tokens: Int, commentsPosted: Int, approvedAt: Date?, approvedBy: Actor?, autoApproved: Bool,
             state: PRState, everRequestedChanges: Bool = false, closedAt: Date? = nil, merged: Bool = false,
-            skipReason: SkipReason? = nil
+            skipReason: SkipReason? = nil, failure: String? = nil
         ) {
             self.key = key
             self.title = title
@@ -129,6 +131,7 @@ public struct HistoryStore: Sendable {
             self.closedAt = closedAt
             self.merged = merged
             self.skipReason = skipReason
+            self.failure = failure
         }
     }
 
@@ -291,7 +294,9 @@ public struct HistoryStore: Sendable {
                 autoApproved: (row.int("auto_approved") ?? 0) != 0, state: state,
                 everRequestedChanges: (row.int("requested_changes") ?? 0) != 0,
                 closedAt: row.date("closed_at"), merged: (row.int("merged") ?? 0) != 0,
-                skipReason: row.string("skip_reason").flatMap(SkipReason.init(rawValue:)))
+                skipReason: row.string("skip_reason").flatMap(SkipReason.init(rawValue:)),
+                failure: state == .escalated && row.string("escalation") == EscalationReason.runFailures.rawValue
+                    ? FailureReason.line(row.string("last_error")) : nil)
         }
     }
 

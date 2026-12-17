@@ -16,6 +16,8 @@ public struct MenuRow: Equatable, Identifiable, Sendable {
     public var detail: String
     public var actions: [RowAction]
     public var highlighted: Bool
+    /// Why the last run failed, for a `runFailures` PR (`FailureReason.line`).
+    public var reason: String? = nil
     public var id: String { key.id }
 }
 
@@ -45,6 +47,8 @@ public struct MenuSnapshot: Equatable, Sendable {
     public var jiraDown: JiraOutage?
     /// Learnings added or changed since local midnight.
     public var learnedToday = 0
+    /// A tool path that is not an executable file (`MissingTool.line`); no run starts until it is one.
+    public var missingTool: String?
 }
 
 /// Jira unreachable since `since`; `missed` reviews ran without their ticket.
@@ -151,7 +155,8 @@ public enum MenuSnapshotBuilder {
         }
         return MenuRow(
             key: r.key, title: r.title, author: r.displayAuthor ?? r.author, round: r.rounds,
-            detail: detail, actions: actions, highlighted: section == .reviewByHand)
+            detail: detail, actions: actions, highlighted: section == .reviewByHand,
+            reason: section == .needsYou && r.escalation == .runFailures ? FailureReason.line(r.lastError) : nil)
     }
 
     private static func grouped(_ n: Int) -> String {

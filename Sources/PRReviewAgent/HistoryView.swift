@@ -106,6 +106,9 @@ struct HistoryView: View {
                         } else if row.state == .closed, row.merged {
                             Pill(text: "Merged", color: .indigo)
                         }
+                        if let failure = row.failure {
+                            Text(failure).font(.caption).foregroundStyle(.red).lineLimit(1).help(failure)
+                        }
                     }
                 }
                 .width(min: 120, ideal: 190)

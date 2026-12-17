@@ -5,6 +5,7 @@ import os
 struct PRProcessor: Sendable {
     let deps: EngineDeps
     let runs = OSAllocatedUnfairLock(initialState: 0)
+    private let noClaude = OSAllocatedUnfairLock(initialState: false)
     /// During a Jira outage one ticket read per tick checks whether it is back.
     let jiraProbed = OSAllocatedUnfairLock(initialState: false)
     static let maxTicketTries = 3
@@ -21,6 +22,9 @@ struct PRProcessor: Sendable {
 
     /// Claude calls made through this instance.
     var claudeRuns: Int { runs.withLock { $0 } }
+
+    /// A run found no `claude` file; the tick starts no further PR.
+    var claudeMissing: Bool { noClaude.withLock { $0 } }
 
     struct Outcome: Sendable {
         /// For the tick summary. Claude failures are tracked on the PR instead.
@@ -756,7 +760,7 @@ struct PRProcessor: Sendable {
                 if down { jiraAnswered() }
             case .other?, nil:
                 switch error as? ClaudeError {
-                case .usageLimit?, .loginExpired?, .offline?: break
+                case .usageLimit?, .loginExpired?, .offline?, .notFound?: break
                 default:
                     let tries = (cursorInt(Cursor.ticketTries(key)) ?? 0) + 1
                     let cache = tries >= Self.maxTicketTries
@@ -805,7 +809,8 @@ struct PRProcessor: Sendable {
             url: URL(string: "https://claude.ai/settings/connectors")!), key: nil)
     }
 
-    /// A usage limit pauses every run until its reset; any other failure counts toward `runFailures`.
+    /// A usage limit pauses every run until its reset; a missing `claude` file stops the tick and notifies once; any
+    /// other failure counts toward `runFailures`.
     func runFailed(
         _ record: inout PRRecord, _ error: ClaudeError, _ snapshot: PRSnapshot, _ stats: DiffStats,
         kind: HistoryStore.RunKind, config: AgentConfig
@@ -821,6 +826,10 @@ struct PRProcessor: Sendable {
             return
         case .offline(let message):
             deps.log?.error("\(record.key.id) \(kind.rawValue) offline, retried next tick: \(message)")
+            return
+        case .notFound(let path):
+            noClaude.withLock { $0 = true }
+            await deps.noteMissing(MissingTool(name: "claude", path: path))
             return
         default:
             break

@@ -356,7 +356,10 @@ final class AppModel {
         let claude = ClaudeCLI(runner: runner, claudePath: cfg.tools.claude, environment: env, runsDir: paths.claudeRuns)
         let slack = ClaudeSlack(claude: claude, model: cfg.searchModel, effort: cfg.searchEffort, searchTool: cfg.slack.searchTool, reactTool: cfg.slack.reactTool)
         let jira = ClaudeJira(claude: claude, model: cfg.searchModel, effort: cfg.searchEffort)
-        return await HealthChecker(runner: runner, config: cfg, env: env, claude: claude, slack: slack, jira: jira).run(now: Date())
+        return await HealthChecker(
+            runner: runner, config: cfg, env: env, claude: claude, slack: slack, jira: jira,
+            isExecutable: { FileManager.default.isExecutableFile(atPath: $0) }
+        ).run(now: Date())
     }
 
     func perform(_ action: RowAction, on key: PRKey) {
@@ -529,6 +532,7 @@ final class AppModel {
                 usageLimitedUntil: usageLimitedUntil, mode: config.mode, autoApproveOn: config.autoApprove.enabled,
                 slackConnected: slackConnected, now: Date(), queued: activity.queued, ci: ci, jiraDown: try JiraOutage.current(state))
             snapshot.learnedToday = (try? learnings?.changedCount(since: Calendar.current.startOfDay(for: Date()))) ?? 0
+            snapshot.missingTool = try state.missingToolLine()
         } catch {
             log.error("menu: \(error)")
         }
@@ -573,6 +577,7 @@ final class AppModel {
         deps.jira = ClaudeJira(claude: claude, model: config.searchModel, effort: config.searchEffort)
         deps.learnings = learnings
         deps.learner = ClaudeLearner(claude: claude, model: config.learnModel, effort: config.learnEffort)
+        deps.isExecutable = { FileManager.default.isExecutableFile(atPath: $0) }
         return deps
     }
 

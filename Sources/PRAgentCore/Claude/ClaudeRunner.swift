@@ -50,6 +50,8 @@ public enum ClaudeError: Error, Equatable {
     case loginExpired(String)
     /// The network dropped the call: retried next tick.
     case offline(String)
+    /// The configured `claude` path is not an executable file: nothing runs until it is set right.
+    case notFound(path: String)
     case failed(String)
     case invalidOutput(String)
     case timedOut
@@ -141,6 +143,7 @@ public struct ClaudeCLI: ClaudeRunning {
         } catch CommandError.timedOut {
             throw ClaudeError.timedOut
         } catch CommandError.launchFailed(let message) {
+            if !FileManager.default.isExecutableFile(atPath: claudePath) { throw ClaudeError.notFound(path: claudePath) }
             throw ClaudeError.failed(message)
         }
 
