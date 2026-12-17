@@ -19,7 +19,7 @@ public enum UpdateLimitCount: Equatable, Sendable {
     ) async -> UpdateLimitCount {
         var limits: [PRKey: Date] = [:]
         for record in records where record.state != .closed && record.closedAt == nil {
-            guard let source = sources.first(where: { $0.covers(record) }) else { continue }
+            guard let source = sources.first(where: { $0.covers(record.key, author: record.displayAuthor ?? record.author) }) else { continue }
             limits[record.key] = GitHubDiscovery.updatedSince(source, now: now)
         }
         guard !limits.isEmpty else { return .outside(0, unread: 0) }
@@ -35,14 +35,5 @@ public enum UpdateLimitCount: Equatable, Sendable {
         case .outside(let n, let unread):
             return "\(what) \(n)\(unread > 0 ? " (\(unread) more could not be read)" : ""). They stay tracked."
         }
-    }
-}
-
-private extension GitHubSource {
-    func covers(_ record: PRRecord) -> Bool {
-        func same(_ a: String, _ b: String) -> Bool { a.caseInsensitiveCompare(b) == .orderedSame }
-        return same(owner, record.key.owner)
-            && (scope == .all || repos.contains { same($0, record.key.repo) })
-            && authors.contains { same($0, record.displayAuthor ?? record.author) }
     }
 }

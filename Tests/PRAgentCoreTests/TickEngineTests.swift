@@ -755,9 +755,76 @@ struct TickEngineTests {
             #expect(summary.claudeRuns == 1)
             #expect(h.reviewer.reviewCalls == 1)
             let r = try #require(try h.state.record(key))
-            #expect(r.reviewedSha == "h1" && r.approvedBy != .other)
+            #expect(r.state == .new && r.reviewedSha == "h1" && r.approvedBy == nil)
             #expect(h.log().contains("approved by someone else before its first review: back to review"))
         }
+    }
+
+    /// A Slack-posted PR by GitHub login alice, stored as approved by carol, with no own review.
+    private func storedSlackApprovedByOther(_ h: EngineHarness) throws {
+        var r = PRRecord.fixture(author: alice, state: .approved, firstSeenAt: h.now, approvedAt: h.now, approvedBy: .other)
+        r.displayAuthor = "alice"
+        try h.state.save(r)
+    }
+
+    @Test func test_storedSlackRowApprovedBySomeoneElse_sourceListsItsAuthor_isReviewedNextTick() async throws {
+        var h = try EngineHarness.make()
+        h.config.githubSources = [GitHubSource(owner: "acme", authors: ["alice"])]
+        h.github.searchResults = [Self.aliceSearch: PRSearchResult(prs: [FoundPR(key: key, author: "alice")], total: 1)]
+        h.open(reviews: carolApproved(h))
+        try storedSlackApprovedByOther(h)
+        h.reviewer.reviews = [FakeReviewer.approve]
+
+        let summary = await h.tick()
+
+        #expect(summary.claudeRuns == 1 && h.reviewer.reviewCalls == 1)
+        let r = try #require(try h.state.record(key))
+        #expect(r.state == .new && r.reviewedSha == "h1" && r.approvedBy == nil)
+    }
+
+    @Test func test_storedSlackRowApprovedBySomeoneElse_decideStillSkips_isNotReopenedEachTick() async throws {
+        for unlisted in [false, true] {
+            var h = try EngineHarness.make()
+            h.config.reviewFrom = unlisted ? .allowlist : .anyone
+            if unlisted { h.config.allowlist = [bob] }
+            let search = "is:pr is:open draft:false archived:false author:app/renovate user:acme updated:>=2027-01-01"
+            h.config.githubSources = [GitHubSource(owner: "acme", authors: [unlisted ? "alice" : "app/renovate"])]
+            h.github.searchResults = [
+                search: PRSearchResult(prs: [FoundPR(key: key, author: "renovate")], total: 1),
+                Self.aliceSearch: PRSearchResult(prs: [FoundPR(key: key, author: "alice")], total: 1),
+            ]
+            h.github.snapshots[key] = .fixture(key: key, author: unlisted ? "alice" : "renovate", reviews: carolApproved(h))
+            var r = PRRecord.fixture(author: alice, state: .approved, firstSeenAt: h.now, approvedAt: h.now, approvedBy: .other)
+            r.displayAuthor = unlisted ? "alice" : "renovate"
+            try h.state.save(r)
+
+            for _ in 0..<3 {
+                _ = await h.tick()
+                h.advance(300)
+            }
+
+            #expect(try h.state.record(key)?.state == .approved)
+            #expect(try h.events("approve").isEmpty)
+            #expect(h.reviewer.reviewCalls == 0)
+            #expect(!h.log().contains("back to review"))
+        }
+    }
+
+    @Test func test_storedApprovedBySomeoneElse_withAnOwnReview_staysApproved() async throws {
+        var h = try EngineHarness.make()
+        h.config.githubSources = [GitHubSource(owner: "acme", authors: ["alice"])]
+        h.github.searchResults = [Self.aliceSearch: PRSearchResult(prs: [FoundPR(key: key, author: "alice")], total: 1)]
+        h.open(reviews: carolApproved(h))
+        try storedApprovedByOther(h, addedByHand: true)
+        try h.state.addOwnReview(key, reviewId: 5, event: .comment, sha: "h0", actor: .agent, mode: .live, at: h.now)
+
+        _ = await h.tick()
+        h.advance(300)
+        _ = await h.tick()
+
+        #expect(try h.state.record(key)?.state == .approved)
+        #expect(try h.events("approve").isEmpty)
+        #expect(h.reviewer.reviewCalls == 0)
     }
 
     @Test func test_storedApprovedBySomeoneElse_pastItsSourceLimit_staysApproved() async throws {

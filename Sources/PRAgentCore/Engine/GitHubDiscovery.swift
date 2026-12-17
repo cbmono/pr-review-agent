@@ -25,12 +25,8 @@ public enum GitHubDiscovery {
     }
 
     /// True when a source searches `author`'s PRs in the PR's owner (and with Selected, its repo).
-    public static func lists(author: String, of key: PRKey, config: AgentConfig) -> Bool {
-        config.githubSources.contains { source in
-            source.owner.caseInsensitiveCompare(key.owner) == .orderedSame
-                && (source.scope == .all || source.repos.contains { $0.caseInsensitiveCompare(key.repo) == .orderedSame })
-                && source.authors.contains { $0.caseInsensitiveCompare(author) == .orderedSame }
-        }
+    static func lists(author: String, of key: PRKey, config: AgentConfig) -> Bool {
+        config.githubSources.contains { $0.covers(key, author: author) }
     }
 
     /// Hits in the source's owner (and with Selected, its repos), as hand-added candidates: no Slack post, the
@@ -41,5 +37,14 @@ public enum GitHubDiscovery {
         return result.prs
             .filter { $0.key.owner == owner && (source.scope == .all || repos.contains($0.key.repo)) }
             .map { Candidate(key: $0.key, slackChannel: "", slackTs: "", poster: $0.author) }
+    }
+}
+
+extension GitHubSource {
+    /// The source's owner, its repo with Selected, and `author` among its authors, case-insensitively.
+    func covers(_ key: PRKey, author: String) -> Bool {
+        func same(_ a: String, _ b: String) -> Bool { a.caseInsensitiveCompare(b) == .orderedSame }
+        return same(owner, key.owner) && (scope == .all || repos.contains { same($0, key.repo) })
+            && authors.contains { same($0, author) }
     }
 }
