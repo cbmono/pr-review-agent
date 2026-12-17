@@ -149,11 +149,11 @@ struct GitHubSourcesTests {
     @Test func test_queries_onePerOwnerAndAuthor() {
         let two = GitHubSource(owner: "cbmono", scope: .all, authors: ["cbmono", "alice"])
         #expect(GitHubDiscovery.queries(two, now: Self.now).map(\.query) == [
-            "is:pr is:open draft:false author:cbmono user:cbmono updated:>=2027-01-01",
-            "is:pr is:open draft:false author:alice user:cbmono updated:>=2027-01-01",
+            "is:pr is:open draft:false archived:false author:cbmono user:cbmono updated:>=2027-01-01",
+            "is:pr is:open draft:false archived:false author:alice user:cbmono updated:>=2027-01-01",
         ])
         #expect(GitHubDiscovery.queries(Self.proceso, now: Self.now).map(\.query) == [
-            "is:pr is:open draft:false author:cbmono repo:proceso-ai/monorepo-apps repo:proceso-ai/monorepo-services updated:>=2027-01-01",
+            "is:pr is:open draft:false archived:false author:cbmono repo:proceso-ai/monorepo-apps repo:proceso-ai/monorepo-services updated:>=2027-01-01",
         ])
     }
 
@@ -169,7 +169,7 @@ struct GitHubSourcesTests {
     }
 
     @Test func test_queries_updateLimit_isTheUTCDateNDaysBefore_andAbsentForZero() throws {
-        let base = "is:pr is:open draft:false author:cbmono user:cbmono"
+        let base = "is:pr is:open draft:false archived:false author:cbmono user:cbmono"
         #expect(try query(0, at: "2026-12-16T01:00:00Z") == base)
         #expect(try query(nil, at: "2026-12-16T01:00:00Z") == "\(base) updated:>=2026-12-02")
         #expect(try query(1, at: "2026-12-16T00:00:00Z") == "\(base) updated:>=2026-12-15")
@@ -235,8 +235,8 @@ struct GitHubSourcesTests {
         let mine = [PRKey(owner: "cbmono", repo: "dotfiles", number: 4), PRKey(owner: "cbmono", repo: "site", number: 9)]
         let proceso = [PRKey(owner: "proceso-ai", repo: "monorepo-apps", number: 12), PRKey(owner: "proceso-ai", repo: "monorepo-services", number: 30)]
         h.github.searchResults = [
-            "is:pr is:open draft:false author:cbmono user:cbmono updated:>=2027-01-01": found(mine),
-            "is:pr is:open draft:false author:cbmono repo:proceso-ai/monorepo-apps repo:proceso-ai/monorepo-services updated:>=2027-01-01": found(proceso),
+            "is:pr is:open draft:false archived:false author:cbmono user:cbmono updated:>=2027-01-01": found(mine),
+            "is:pr is:open draft:false archived:false author:cbmono repo:proceso-ai/monorepo-apps repo:proceso-ai/monorepo-services updated:>=2027-01-01": found(proceso),
         ]
         for key in mine + proceso { h.github.snapshots[key] = .fixture(key: key, author: "cbmono") }
         return Set(mine + proceso)
@@ -270,7 +270,7 @@ struct GitHubSourcesTests {
         h.config.slack.channels = ["C1"]
         h.config.autoApprove = AutoApproveConfig(enabled: true, people: ["cbmono"])
         let key = PRKey(owner: "cbmono", repo: "site", number: 9)
-        h.github.searchResults = ["is:pr is:open draft:false author:cbmono user:cbmono updated:>=2027-01-01": found([key])]
+        h.github.searchResults = ["is:pr is:open draft:false archived:false author:cbmono user:cbmono updated:>=2027-01-01": found([key])]
         h.open(key)
         h.reviewer.reviews = [FakeReviewer.approve]
         _ = await h.tick()
@@ -290,7 +290,7 @@ struct GitHubSourcesTests {
         h.config.orgs = ["acme"]
         let key = EngineHarness.key
         h.config.githubSources = [GitHubSource(owner: "acme", authors: ["alice"])]
-        h.github.searchResults = ["is:pr is:open draft:false author:alice user:acme updated:>=2027-01-01": found([key], author: "alice")]
+        h.github.searchResults = ["is:pr is:open draft:false archived:false author:alice user:acme updated:>=2027-01-01": found([key], author: "alice")]
         h.post()
         h.open()
         h.reviewer.reviews = [FakeReviewer.approve]
@@ -303,7 +303,7 @@ struct GitHubSourcesTests {
     @Test func test_tick_trackedGitHubPR_staysTrackedAfterItsSourceIsRemoved() async throws {
         var h = try harness()
         let key = PRKey(owner: "cbmono", repo: "site", number: 9)
-        h.github.searchResults = ["is:pr is:open draft:false author:cbmono user:cbmono updated:>=2027-01-01": found([key])]
+        h.github.searchResults = ["is:pr is:open draft:false archived:false author:cbmono user:cbmono updated:>=2027-01-01": found([key])]
         h.open(key)
         h.reviewer.reviews = [FakeReviewer.approve]
         _ = await h.tick()
@@ -318,7 +318,7 @@ struct GitHubSourcesTests {
     @Test func test_tick_trackedPRPastTheUpdateLimit_staysTrackedAndIsReviewed() async throws {
         let h = try harness()
         let key = PRKey(owner: "cbmono", repo: "site", number: 9)
-        h.github.searchResults = ["is:pr is:open draft:false author:cbmono user:cbmono updated:>=2027-01-01": found([key])]
+        h.github.searchResults = ["is:pr is:open draft:false archived:false author:cbmono user:cbmono updated:>=2027-01-01": found([key])]
         h.open(key)
         h.reviewer.reviews = [FakeReviewer.approve, FakeReviewer.approve]
         _ = await h.tick()
@@ -347,7 +347,7 @@ struct GitHubSourcesTests {
         let key = PRKey(owner: "cbmono", repo: "site", number: 9)
         h.config.githubSources = [GitHubSource(owner: "cbmono", scope: .all, authors: ["alice", "bob"])]
         h.github.searchErrors = ["author:alice": .command("HTTP 502")]
-        h.github.searchResults = ["is:pr is:open draft:false author:bob user:cbmono updated:>=2027-01-01": found([key], author: "bob")]
+        h.github.searchResults = ["is:pr is:open draft:false archived:false author:bob user:cbmono updated:>=2027-01-01": found([key], author: "bob")]
         h.open(key)
         let summary = await h.tick()
         #expect(summary.errors == ["GitHub source cbmono: command(\"HTTP 502\")"])
@@ -358,7 +358,7 @@ struct GitHubSourcesTests {
         var h = try harness()
         let key = PRKey(owner: "cbmono", repo: "site", number: 9)
         h.config.githubSources = [GitHubSource(owner: "cbmono", scope: .all, authors: ["octo-reviewer"])]
-        h.github.searchResults = ["is:pr is:open draft:false author:octo-reviewer user:cbmono updated:>=2027-01-01": found([key], author: "Octo-Reviewer")]
+        h.github.searchResults = ["is:pr is:open draft:false archived:false author:octo-reviewer user:cbmono updated:>=2027-01-01": found([key], author: "Octo-Reviewer")]
         h.github.snapshots[key] = .fixture(key: key, author: "octo-reviewer")
         _ = await h.tick()
         #expect(try h.state.record(key) == nil)
@@ -371,7 +371,7 @@ struct GitHubSourcesTests {
         h.config.orgs = ["acme"]
         let key = EngineHarness.key
         h.config.githubSources = [GitHubSource(owner: "acme", authors: ["alice"])]
-        h.github.searchResults = ["is:pr is:open draft:false author:alice user:acme updated:>=2027-01-01": found([key], author: "alice")]
+        h.github.searchResults = ["is:pr is:open draft:false archived:false author:alice user:acme updated:>=2027-01-01": found([key], author: "alice")]
         h.open()
         h.reviewer.reviews = [FakeReviewer.approve]
         _ = await h.tick()
@@ -389,7 +389,7 @@ struct GitHubSourcesTests {
     @Test func test_tick_truncatedSearch_logsOncePerWindow() async throws {
         let h = try harness()
         let key = PRKey(owner: "cbmono", repo: "site", number: 9)
-        h.github.searchResults = ["is:pr is:open draft:false author:cbmono user:cbmono updated:>=2027-01-01": found([key], total: 140)]
+        h.github.searchResults = ["is:pr is:open draft:false archived:false author:cbmono user:cbmono updated:>=2027-01-01": found([key], total: 140)]
         h.open(key)
         _ = await h.tick()
         h.advance(300)
@@ -445,7 +445,7 @@ struct GitHubSourcesTests {
         _ = await h.tick()
         #expect(try h.state.record(EngineHarness.key) == nil)
         h.config.githubSources = [GitHubSource(owner: "acme", authors: ["alice"])]
-        h.github.searchResults = ["is:pr is:open draft:false author:alice user:acme updated:>=2027-01-01": found([EngineHarness.key], author: "alice")]
+        h.github.searchResults = ["is:pr is:open draft:false archived:false author:alice user:acme updated:>=2027-01-01": found([EngineHarness.key], author: "alice")]
         h.advance(300)
         _ = await h.tick()
         #expect(try h.state.record(EngineHarness.key)?.isAddedByHand == true)
