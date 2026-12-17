@@ -24,8 +24,10 @@ Every few minutes (5 by default) the agent runs one pass:
    or `skipped: repo deleted` in History; when two or more repos read as not found in one run, none is closed and the
    run reports an error, since a lost access reads the same. Re-review, or a GitHub-source hit, brings one back.
 2. **Decide.** A pure rule chain picks one step per PR from GitHub's state: review, follow up, approve, close,
-   escalate to you, or leave alone. The reviewer's own PRs, drafts, PRs someone else already approved, and PRs you
-   reviewed by hand are left alone. Approvals by listed bot accounts do not count.
+   escalate to you, or leave alone. The reviewer's own PRs, drafts, and PRs you reviewed by hand are left alone.
+   Only a PR from a Slack post that someone else already approved is left alone too; one added by hand or found by a
+   GitHub source gets the agent's first review whoever approved it, and a PR stored as approved by someone else
+   before that review goes back to review. Approvals by listed bot accounts do not count.
 3. **Review.** Checks out the PR in a worktree and runs `claude -p` with read-only tools over the diff, the
    repository and the linked Jira ticket. Findings fall into review areas (bug, security, data loss, contract,
    migration, service boundary, intent, design, performance, missing tests, style, conventions), and each area is

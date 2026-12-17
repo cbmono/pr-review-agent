@@ -76,7 +76,10 @@ public func decide(_ i: DecisionInput) -> Decision {
     }
     // Pending until the agent approves after the reopen.
     let reReviewPending = i.reopenedAt.map { (record.approvedAt ?? .distantPast) < $0 } ?? false
-    if !reReviewPending, record.state == .new || record.state == .escalated, let login = otherApprover(i) {
+    // Only a Slack-posted PR is left to another approver; any other is reviewed once first.
+    let firstReview = i.ownReviewIds.isEmpty
+        && (record.isAddedByHand || GitHubDiscovery.lists(author: snap.author, of: record.key, config: i.config))
+    if !reReviewPending, !firstReview, record.state == .new || record.state == .escalated, let login = otherApprover(i) {
         return .alreadyApproved(by: login)
     }
     if !record.isAddedByHand, Discovery.isAutoApprove(poster: record.author, config: i.config), record.state != .approved,

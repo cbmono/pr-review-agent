@@ -724,6 +724,88 @@ struct TickEngineTests {
         #expect(events.first?.string("result") == "observed")
     }
 
+    private static let aliceSearch = "is:pr is:open draft:false archived:false author:alice user:acme updated:>=2027-01-01"
+
+    /// A PR stored as approved by carol before any review of the agent's, with no Slack post.
+    private func storedApprovedByOther(_ h: EngineHarness, addedByHand: Bool) throws {
+        try h.state.save(.fixture(
+            slackChannel: "", slackTs: "", state: .approved, firstSeenAt: h.now, approvedAt: h.now, approvedBy: .other))
+        guard addedByHand else { return }
+        try h.history.insertEvent(.init(
+            key: key, kind: .manual, actor: .user, mode: .live, target: "add_pr", payload: "", result: "ok", at: h.now))
+    }
+
+    private func carolApproved(_ h: EngineHarness) -> [ReviewInfo] {
+        [ReviewInfo(id: 77, author: "carol", state: .approved, commitSha: "h1", submittedAt: h.now)]
+    }
+
+    @Test func test_storedApprovedBySomeoneElse_beforeItsFirstReview_isReviewedNextTick() async throws {
+        for byHand in [true, false] {
+            var h = try EngineHarness.make()
+            if !byHand {
+                h.config.githubSources = [GitHubSource(owner: "acme", authors: ["alice"])]
+                h.github.searchResults = [Self.aliceSearch: PRSearchResult(prs: [FoundPR(key: key, author: "alice")], total: 1)]
+            }
+            h.open(reviews: carolApproved(h))
+            try storedApprovedByOther(h, addedByHand: byHand)
+            h.reviewer.reviews = [FakeReviewer.approve]
+
+            let summary = await h.tick()
+
+            #expect(summary.claudeRuns == 1)
+            #expect(h.reviewer.reviewCalls == 1)
+            let r = try #require(try h.state.record(key))
+            #expect(r.reviewedSha == "h1" && r.approvedBy != .other)
+            #expect(h.log().contains("approved by someone else before its first review: back to review"))
+        }
+    }
+
+    @Test func test_storedApprovedBySomeoneElse_pastItsSourceLimit_staysApproved() async throws {
+        var h = try EngineHarness.make()
+        h.config.githubSources = [GitHubSource(owner: "acme", authors: ["alice"])]
+        h.open(reviews: carolApproved(h))
+        try storedApprovedByOther(h, addedByHand: false)
+
+        let summary = await h.tick()
+
+        #expect(summary.claudeRuns == 0 && h.reviewer.reviewCalls == 0)
+        #expect(try h.state.record(key)?.state == .approved)
+        #expect(h.github.snapshotCalls.isEmpty)
+    }
+
+    @Test func test_storedApprovedBySomeoneElse_inAnArchivedRepo_isClosedUnreviewed() async throws {
+        let h = try EngineHarness.make()
+        h.open(reviews: carolApproved(h))
+        h.github.snapshots[key]?.isArchived = true
+        try storedApprovedByOther(h, addedByHand: true)
+
+        let summary = await h.tick()
+
+        #expect(summary.claudeRuns == 0 && h.reviewer.reviewCalls == 0)
+        let r = try #require(try h.state.record(key))
+        #expect(r.state == .closed && r.skipReason == .repoArchived)
+    }
+
+    @Test func test_sourceFoundTooLargePR_approvedBySomeoneElse_staysEscalated_runCountFlat() async throws {
+        var h = try EngineHarness.make()
+        h.config.githubSources = [GitHubSource(owner: "acme", authors: ["alice"])]
+        h.github.searchResults = [Self.aliceSearch: PRSearchResult(prs: [FoundPR(key: key, author: "alice")], total: 1)]
+        h.open(reviews: carolApproved(h))
+        h.repos.diffs["b1...h1"] = EngineHarness.diff(lines: 3001)
+
+        var runs: [Int] = []
+        for _ in 0..<3 {
+            runs.append(await h.tick().claudeRuns)
+            h.advance(300)
+        }
+
+        #expect(runs == [0, 0, 0])
+        let r = try #require(try h.state.record(key))
+        #expect(r.state == .escalated && r.escalation == .tooLarge)
+        #expect(try h.events("approve").isEmpty)
+        #expect(try h.events("escalation").count == 1)
+    }
+
     @Test func test_parallelRuns_boundsConcurrentReviews() async throws {
         var h = try EngineHarness.make()
         h.config.limits.parallelRuns = 2

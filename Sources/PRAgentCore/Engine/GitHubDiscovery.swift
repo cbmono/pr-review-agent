@@ -24,6 +24,15 @@ public enum GitHubDiscovery {
         return Date(timeIntervalSince1970: max(0, today - Double(source.updateLimitDays)) * 86_400)
     }
 
+    /// True when a source searches `author`'s PRs in the PR's owner (and with Selected, its repo).
+    public static func lists(author: String, of key: PRKey, config: AgentConfig) -> Bool {
+        config.githubSources.contains { source in
+            source.owner.caseInsensitiveCompare(key.owner) == .orderedSame
+                && (source.scope == .all || source.repos.contains { $0.caseInsensitiveCompare(key.repo) == .orderedSame })
+                && source.authors.contains { $0.caseInsensitiveCompare(author) == .orderedSame }
+        }
+    }
+
     /// Hits in the source's owner (and with Selected, its repos), as hand-added candidates: no Slack post, the
     /// author as poster.
     public static func candidates(_ result: PRSearchResult, source: GitHubSource) -> [Candidate] {

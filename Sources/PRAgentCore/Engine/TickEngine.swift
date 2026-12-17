@@ -354,6 +354,9 @@ public actor TickEngine {
         for key in try deps.state.reopenBotApprovals(bots: config.botLogins) {
             deps.log?.info("\(key.id) approval by a bot no longer counts: back to review")
         }
+        for key in try deps.state.reopenFirstReviews(found: Set(found.map(\.key))) {
+            deps.log?.info("\(key.id) approved by someone else before its first review: back to review")
+        }
         for record in try deps.state.records(in: [.new, .changesRequested, .escalated]) {
             work.append((record.key, nil))
         }

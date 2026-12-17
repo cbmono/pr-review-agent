@@ -167,6 +167,45 @@ struct DecisionTests {
         #expect(decide(record: cr, snapshot: s) == .approve)
     }
 
+    @Test func test_decide_handOrSourceRecord_approvedBySomeoneElse_getsItsFirstReview() {
+        let s = PRSnapshot.fixture(reviews: [review(9, "carol", .approved)])
+        #expect(decide(record: .fixture(author: "alice", slackChannel: "", slackTs: ""), snapshot: s) == .review)
+        #expect(decide(record: .fixture(author: "U1"), snapshot: s) == .alreadyApproved(by: "carol"))
+    }
+
+    @Test func test_decide_handRecord_reviewedButNothingPosted_stillPostsItsVerdict() {
+        let s = PRSnapshot.fixture(reviews: [review(9, "carol", .approved)])
+        let held = PRRecord.fixture(author: "alice", slackChannel: "", slackTs: "", reviewedSha: "h1", rounds: 1)
+        #expect(decide(record: held, snapshot: s) == .approve)
+        #expect(decide(record: held, snapshot: s, ci: .pending) == .wait)
+    }
+
+    @Test func test_decide_handRecord_withAPostedReview_isAlreadyApprovedAsBefore() {
+        let s = PRSnapshot.fixture(reviews: [review(5, "octo-reviewer", .commented, at: 50), review(9, "carol", .approved)])
+        let reviewed = PRRecord.fixture(author: "alice", slackChannel: "", slackTs: "", reviewedSha: "h0", rounds: 1)
+        #expect(decide(record: reviewed, snapshot: s, own: [5]) == .alreadyApproved(by: "carol"))
+        let esc = PRRecord.fixture(
+            author: "alice", slackChannel: "", slackTs: "", state: .escalated, escalation: .tooLarge, reviewedSha: "h0", rounds: 1)
+        #expect(decide(record: esc, snapshot: s, own: [5]) == .alreadyApproved(by: "carol"))
+    }
+
+    @Test func test_decide_handRecord_escalatedBeforeItsFirstReview_staysEscalated() {
+        let s = PRSnapshot.fixture(reviews: [review(9, "carol", .approved)])
+        let esc = PRRecord.fixture(author: "alice", slackChannel: "", slackTs: "", state: .escalated, escalation: .tooLarge)
+        #expect(decide(record: esc, snapshot: s) == .ignore)
+    }
+
+    @Test func test_decide_adoptedSlackRecord_bySourceListedAuthor_getsItsFirstReview() {
+        let s = PRSnapshot.fixture(author: "cbmono", reviews: [review(9, "carol", .approved)])
+        var c = config()
+        c.githubSources = [GitHubSource(owner: "ACME", scope: .selected, repos: ["Monorepo"], authors: ["CBMono"])]
+        #expect(decide(record: .fixture(author: "U1"), snapshot: s, config: c) == .review)
+        c.githubSources[0].repos = ["other"]
+        #expect(decide(record: .fixture(author: "U1"), snapshot: s, config: c) == .alreadyApproved(by: "carol"))
+        c.githubSources[0] = GitHubSource(owner: "acme", scope: .all, authors: ["alice"])
+        #expect(decide(record: .fixture(author: "U1"), snapshot: s, config: c) == .alreadyApproved(by: "carol"))
+    }
+
     @Test func test_decide_severalApprovers_picksMostRecent() {
         let s = PRSnapshot.fixture(reviews: [review(8, "dave", .approved, at: 300), review(9, "carol", .approved, at: 200)])
         #expect(decide(snapshot: s) == .alreadyApproved(by: "dave"))
