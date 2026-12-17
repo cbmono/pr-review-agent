@@ -83,4 +83,43 @@ struct HealthTests {
             .run(now: Date(timeIntervalSince1970: 10_000))
         #expect(r.jira == CheckLine(ok: false, detail: "Jira not connected: reconnect Atlassian in claude.ai Settings → Connectors"))
     }
+
+    // MARK: - Tool paths
+
+    @Test func test_toolCheck_missingWithFoundPath_offersIt() {
+        let exists: (String) -> Bool = { $0 == "/opt/homebrew/bin/claude" || $0 == "/usr/bin/git" || $0 == "/opt/homebrew/bin/gh" }
+        let tools = ToolPaths(gh: " /opt/homebrew/bin/gh ", git: "/usr/bin/git", claude: "~/.local/bin/claude")
+        #expect(ToolCheck.missing(tools, home: "/Users/x", isExecutable: exists) == [
+            MissingTool(name: "claude", path: "/Users/x/.local/bin/claude", found: "/opt/homebrew/bin/claude"),
+        ])
+    }
+
+    @Test func test_toolCheck_missingWithoutFoundPath_offersNothing() {
+        let tools = ToolPaths(gh: "/nope/gh", git: "/nope/git", claude: "/nope/claude")
+        let missing = ToolCheck.missing(tools, home: "/Users/x") { _ in false }
+        #expect(missing.map(\.name) == ["gh", "git", "claude"])
+        #expect(missing.allSatisfy { $0.found == nil })
+        #expect(missing[1].line == "git not found at /nope/git - set it in Settings > Tools")
+    }
+
+    @Test func test_health_missingTools_reportedPerTool_withoutRunningThem() async {
+        var c = AgentConfig.sample
+        c.allowlist = ["U01ABCDEF2"]
+        c.tools = ToolPaths(gh: "/nope/gh", git: "/nope/git", claude: "/nope/claude")
+        let runner = FakeRunner()
+        let claude = FakeClaude()
+        let slack = FakeSlack()
+        let found: Set<String> = ["/opt/homebrew/bin/gh"]
+        let r = await HealthChecker(
+            runner: runner, config: c, env: ["HOME": "/h"], claude: claude, slack: slack, jira: FakeJira(),
+            isExecutable: { found.contains($0) }
+        ).run(now: Date())
+        #expect(r.missing.map(\.name) == ["gh", "git", "claude"])
+        #expect(r.missing[0].found == "/opt/homebrew/bin/gh")
+        #expect(r.missing[1].found == nil)
+        #expect(r.gh == CheckLine(ok: false, detail: "gh not found at /nope/gh - set it in Settings > Tools"))
+        let noClaude = CheckLine(ok: false, detail: "claude not found at /nope/claude - set it in Settings > Tools")
+        #expect(r.claude == noClaude && r.slack == noClaude && r.jira == noClaude)
+        #expect(runner.calls.isEmpty && claude.invocations.isEmpty && slack.messagesCalls.isEmpty)
+    }
 }

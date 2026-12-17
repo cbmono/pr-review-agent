@@ -828,8 +828,8 @@ struct PRProcessor: Sendable {
             deps.log?.error("\(record.key.id) \(kind.rawValue) offline, retried next tick: \(message)")
             return
         case .notFound(let path):
-            noClaude.withLock { $0 = true }
-            await deps.noteMissing(MissingTool(name: "claude", path: path))
+            let first = noClaude.withLock { missing in defer { missing = true }; return !missing }
+            if first { await deps.noteMissing(MissingTool(name: "claude", path: path)) }
             return
         default:
             break

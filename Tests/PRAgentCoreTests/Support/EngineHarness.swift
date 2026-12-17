@@ -21,6 +21,17 @@ struct EngineHarness: Sendable {
         func append(_ key: PRKey) { lock.withLock { _keys.append(key) } }
     }
 
+    /// Tool paths the pre-flight reads as missing; every other path is an executable file.
+    final class Files: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _missing: Set<String> = []
+        var missing: Set<String> {
+            get { lock.withLock { _missing } }
+            set { lock.withLock { _missing = newValue } }
+        }
+        func isExecutable(_ path: String) -> Bool { !missing.contains(path) }
+    }
+
     static let alice = "UALICE0001"
     static let bob = "UBOB00001"
     static let key = PRKey(owner: "acme", repo: "monorepo", number: 1)
@@ -40,6 +51,7 @@ struct EngineHarness: Sendable {
     let deps: EngineDeps
     let logURL: URL
     let processed: Processed
+    let files: Files
     var config: AgentConfig
     private let clock: Clock
 
@@ -68,6 +80,8 @@ struct EngineHarness: Sendable {
         let processed = Processed()
         deps.onProcessed = { processed.append($0) }
         deps.jira = jira
+        let files = Files()
+        deps.isExecutable = { files.isExecutable($0) }
         let learner = FakeLearner()
         let learnings = LearningStore(db: db, clock: now)
         if learning {
@@ -84,7 +98,7 @@ struct EngineHarness: Sendable {
             github: github, slack: slack, reviewer: reviewer, jira: jira, learner: learner, learnings: learnings, repos: repos,
             notifier: notifier, db: db,
             state: state, history: history, engine: TickEngine(deps: deps), deps: deps, logURL: logURL,
-            processed: processed, config: config ?? defaults, clock: clock)
+            processed: processed, files: files, config: config ?? defaults, clock: clock)
     }
 
     func tick() async -> TickSummary { await engine.tick(config: config) }
