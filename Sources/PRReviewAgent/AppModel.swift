@@ -358,7 +358,7 @@ final class AppModel {
         let jira = ClaudeJira(claude: claude, model: cfg.searchModel, effort: cfg.searchEffort)
         return await HealthChecker(
             runner: runner, config: cfg, env: env, claude: claude, slack: slack, jira: jira,
-            isExecutable: { FileManager.default.isExecutableFile(atPath: $0) }
+            isExecutable: ToolCheck.isExecutableFile
         ).run(now: Date())
     }
 
@@ -486,7 +486,10 @@ final class AppModel {
         guard let engine, !ticking, gate.begin() else { return }
         defer { finishWork() }
         let summary = await engine.quickCheck(config: config)
-        guard !summary.skipped, summary.prsSeen > 0 || !summary.errors.isEmpty else { return }
+        guard !summary.skipped, summary.prsSeen > 0 || !summary.errors.isEmpty else {
+            if (try? state?.missingToolLine()) != snapshot.missingTool { refresh() }
+            return
+        }
         usageLimitedUntil = summary.usageLimitedUntil
         loginExpired = summary.loginExpired
         log.info("quick check: \(summary.prsSeen) PRs, \(summary.claudeRuns) Claude runs, \(summary.errors.count) errors")
@@ -577,7 +580,7 @@ final class AppModel {
         deps.jira = ClaudeJira(claude: claude, model: config.searchModel, effort: config.searchEffort)
         deps.learnings = learnings
         deps.learner = ClaudeLearner(claude: claude, model: config.learnModel, effort: config.learnEffort)
-        deps.isExecutable = { FileManager.default.isExecutableFile(atPath: $0) }
+        deps.isExecutable = ToolCheck.isExecutableFile
         return deps
     }
 

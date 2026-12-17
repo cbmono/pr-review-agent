@@ -143,7 +143,7 @@ public struct ClaudeCLI: ClaudeRunning {
         } catch CommandError.timedOut {
             throw ClaudeError.timedOut
         } catch CommandError.launchFailed(let message) {
-            if !FileManager.default.isExecutableFile(atPath: claudePath) { throw ClaudeError.notFound(path: claudePath) }
+            if !ToolCheck.isExecutableFile(claudePath) { throw ClaudeError.notFound(path: claudePath) }
             throw ClaudeError.failed(message)
         }
 

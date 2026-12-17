@@ -5,7 +5,7 @@ import os
 struct PRProcessor: Sendable {
     let deps: EngineDeps
     let runs = OSAllocatedUnfairLock(initialState: 0)
-    private let noClaude = OSAllocatedUnfairLock(initialState: false)
+    private let noTool = OSAllocatedUnfairLock(initialState: false)
     /// During a Jira outage one ticket read per tick checks whether it is back.
     let jiraProbed = OSAllocatedUnfairLock(initialState: false)
     static let maxTicketTries = 3
@@ -23,8 +23,24 @@ struct PRProcessor: Sendable {
     /// Claude calls made through this instance.
     var claudeRuns: Int { runs.withLock { $0 } }
 
-    /// A run found no `claude` file; the tick starts no further PR.
-    var claudeMissing: Bool { noClaude.withLock { $0 } }
+    /// A run found a tool file gone; the tick starts no further PR or Claude call.
+    var toolMissing: Bool { noTool.withLock { $0 } }
+
+    /// The first hit in a tick notifies; the cursor keeps later ticks from notifying again.
+    func toolNotFound(_ tool: MissingTool) async {
+        let first = noTool.withLock { missing in defer { missing = true }; return !missing }
+        if first { await deps.noteMissing(tool) }
+    }
+
+    /// After a failed checkout: true, and nothing counted, when a tool file is gone since the pre-flight.
+    private func toolGone(_ config: AgentConfig) async -> Bool {
+        guard let isExecutable = deps.isExecutable,
+              let tool = ToolCheck.missing(
+                config.tools, home: FileManager.default.homeDirectoryForCurrentUser.path, isExecutable: isExecutable).first
+        else { return false }
+        await toolNotFound(tool)
+        return true
+    }
 
     struct Outcome: Sendable {
         /// For the tick summary. Claude failures are tracked on the PR instead.
@@ -117,7 +133,8 @@ struct PRProcessor: Sendable {
     private func failed(_ key: PRKey, _ error: Error) -> String {
         let message = "\(key.id): \(error)"
         deps.log?.error(message)
-        if var record = try? deps.state.record(key) {
+        // The run failure stays the reason a `runFailures` PR shows.
+        if var record = try? deps.state.record(key), record.state != .escalated || record.escalation != .runFailures {
             record.lastError = "\(error)"
             try? deps.state.save(record)
         }
@@ -259,9 +276,11 @@ struct PRProcessor: Sendable {
             deps.log?.info("\(record.key.id) review waits for the usage limit")
             return
         }
+        if toolMissing { return }
         if try await roundCapReached(&record, config: config) { return }
         await reactOnce(record, emoji: SlackReaction.reviewing, mode: config.mode)
         let ticket = await ticket(record.key, snapshot)
+        if toolMissing { return }
         let step: PipelineStep
         do {
             let worktree = try await deps.repos.prepare(record.key, headSha: snapshot.headSha, baseRef: snapshot.baseRef)
@@ -278,6 +297,7 @@ struct PRProcessor: Sendable {
             }
             await deps.repos.release(worktree)
         } catch {
+            if await toolGone(config) { return }
             // Counted like a failed run, so a checkout or diff that keeps failing escalates instead of retrying all day.
             try await countFailure(&record, error, what: "review", config: config)
             return
@@ -291,7 +311,7 @@ struct PRProcessor: Sendable {
             try await runFailed(&record, error, snapshot, stats, kind: .review, config: config)
         case .reviewed(let reviewed):
             let (outcome, result, stats) = (reviewed.outcome, reviewed.review, reviewed.stats)
-            noteCheck(reviewed.check, refuted: reviewed.refuted, record.key)
+            await noteCheck(reviewed.check, refuted: reviewed.refuted, record.key)
             logRepeats(reviewed.repeats, record.key)
             let runId = try deps.history.insertRun(runRecord(
                 record, snapshot, stats, kind: .review, config: config, result: result,
@@ -698,12 +718,12 @@ struct PRProcessor: Sendable {
         let checked = try await pipeline.doubleCheck(
             findings, key, title: snapshot.title, body: snapshot.body, ticket: ticket, diff: diff, worktree: worktree,
             config: config, learnings: learnings)
-        noteCheck(checked.check, refuted: checked.refuted, key)
+        await noteCheck(checked.check, refuted: checked.refuted, key)
         return (checked.kept, checked.check.run)
     }
 
     /// Logs what the double-check dropped. A usage limit or expired login of a failed check still pauses runs.
-    func noteCheck(_ check: VerifyCheck, refuted: [RefutedFinding], _ key: PRKey) {
+    func noteCheck(_ check: VerifyCheck, refuted: [RefutedFinding], _ key: PRKey) async {
         queueLearning(refuted.map { LearningRecorder.refuted($0, key) }, key)
         for r in refuted {
             deps.log?.info("\(key.id) dropped refuted finding \(r.finding.path):\(r.finding.line): \(r.reason)")
@@ -712,6 +732,7 @@ struct PRProcessor: Sendable {
         switch error as? ClaudeError {
         case .usageLimit(let resetAt)?: _ = try? deps.state.setUsageLimited(resetAt: resetAt, now: deps.clock())
         case .loginExpired?: _ = try? deps.state.setLoginExpired(now: deps.clock())
+        case .notFound(let path)?: await toolNotFound(MissingTool(name: "claude", path: path))
         default: break
         }
         deps.log?.error("\(key.id) double-check failed, posting findings unchecked: \(error)")
@@ -760,7 +781,8 @@ struct PRProcessor: Sendable {
                 if down { jiraAnswered() }
             case .other?, nil:
                 switch error as? ClaudeError {
-                case .usageLimit?, .loginExpired?, .offline?, .notFound?: break
+                case .notFound(let path)?: await toolNotFound(MissingTool(name: "claude", path: path))
+                case .usageLimit?, .loginExpired?, .offline?: break
                 default:
                     let tries = (cursorInt(Cursor.ticketTries(key)) ?? 0) + 1
                     let cache = tries >= Self.maxTicketTries
@@ -828,8 +850,7 @@ struct PRProcessor: Sendable {
             deps.log?.error("\(record.key.id) \(kind.rawValue) offline, retried next tick: \(message)")
             return
         case .notFound(let path):
-            let first = noClaude.withLock { missing in defer { missing = true }; return !missing }
-            if first { await deps.noteMissing(MissingTool(name: "claude", path: path)) }
+            await toolNotFound(MissingTool(name: "claude", path: path))
             return
         default:
             break

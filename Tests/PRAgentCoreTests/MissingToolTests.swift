@@ -37,6 +37,8 @@ struct MissingToolTests {
         #expect(rs.map(\.failures) == [0, 0, 0])
         #expect(try h.runs().isEmpty)
         #expect(try h.state.cursor("usage_limited_until") == nil)
+        #expect(h.notifier.sent.map(\.body) == [Self.line])
+        #expect(try h.state.missingToolLine() == Self.line)
     }
 
     @Test func test_claudeNotFound_tickStartsNoFurtherRun() async throws {
@@ -73,6 +75,7 @@ struct MissingToolTests {
         let h = try three()
         h.reviewer.reviews = Array(repeating: .failure(.notFound(path: Self.claude)), count: 3)
         _ = await h.tick()
+        #expect(h.notifier.sent.count == 1)
         h.files.missing = [Self.claude]
         for _ in 0..<3 {
             h.advance(300)
@@ -148,12 +151,113 @@ struct MissingToolTests {
         #expect(try h.state.cursor("usage_limited_until") == nil)
     }
 
+    @Test func test_quickCheck_preflight_missingClaude_skipsAChangedPR() async throws {
+        var h = try EngineHarness.make()
+        h.config.tools.claude = Self.claude
+        h.post()
+        h.open()
+        h.reviewer.reviews = [.failure(.offline("ECONNRESET")), FakeReviewer.approve]
+        _ = await h.tick()
+        #expect(try h.state.record(EngineHarness.key)?.state == .new)
+        h.open(head: "h2")
+        h.files.missing = [Self.claude]
+
+        let quick = await h.engine.quickCheck(config: h.config)
+
+        #expect(quick.skipped)
+        #expect(h.reviewer.reviewCalls == 1)
+        #expect(h.notifier.sent.map(\.body) == [Self.line])
+    }
+
+    @Test func test_ticketReadFindsNoClaude_startsNoReview() async throws {
+        var h = try EngineHarness.make()
+        h.config.tools.claude = Self.claude
+        h.post()
+        h.open()
+        h.github.snapshots[EngineHarness.key]?.title = "[DPT-12] fix: x"
+        h.jira.issues = ["DPT-12": .failure(ClaudeError.notFound(path: Self.claude))]
+        h.reviewer.reviews = [FakeReviewer.approve]
+
+        _ = await h.tick()
+
+        #expect(h.jira.calls == ["DPT-12"])
+        #expect(h.reviewer.reviewCalls == 0)
+        #expect(try h.state.record(EngineHarness.key)?.failures == 0)
+        #expect(h.notifier.sent.map(\.body) == [Self.line])
+    }
+
+    @Test func test_doubleCheckFindsNoClaude_startsNoFurtherPR() async throws {
+        let h = try three(parallel: 1)
+        let f1 = Finding(path: "src/a.ts", line: 1, category: .bug, comment: "Null deref.")
+        h.reviewer.reviews = Array(repeating: FakeReviewer.changes([f1]), count: 3)
+        h.reviewer.verifies = [.failure(.notFound(path: Self.claude))]
+
+        _ = await h.tick()
+
+        #expect(h.reviewer.reviewCalls == 1)
+        #expect(h.notifier.sent.map(\.body) == [Self.line])
+    }
+
+    @Test func test_gitGoneAfterPreflight_countsNoFailure() async throws {
+        var h = try three(parallel: 1)
+        h.config.tools.git = "/usr/local/nogit/git"
+        let files = h.files
+        h.repos.onPrepare = { files.missing = ["/usr/local/nogit/git"] }
+        h.repos.prepareError = .command("/usr/local/nogit/git: No such file or directory")
+
+        _ = await h.tick()
+
+        #expect(try records(h).map(\.failures) == [0])
+        #expect(h.reviewer.reviewCalls == 0)
+        #expect(h.notifier.sent.map(\.body) == ["git not found at /usr/local/nogit/git - set it in Settings > Tools"])
+    }
+
+    @Test func test_readErrorOfEscalatedPR_keepsTheRunFailure() async throws {
+        let h = try EngineHarness.make()
+        var r = PRRecord.fixture(key: EngineHarness.key, state: .escalated, escalation: .runFailures, failures: 3)
+        r.lastError = "invalidOutput(\"bad json\")"
+        try h.state.save(r)
+        h.github.snapshotErrors[EngineHarness.key] = .command("HTTP 502")
+
+        _ = await h.tick()
+
+        #expect(try h.state.record(EngineHarness.key)?.lastError == "invalidOutput(\"bad json\")")
+    }
+
+    @Test func test_isExecutableFile_rejectsDirectories() throws {
+        let dir = tmp("bin").deletingLastPathComponent()
+        let file = dir.appendingPathComponent("claude")
+        try Data("#!/bin/sh\n".utf8).write(to: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+        #expect(ToolCheck.isExecutableFile(file.path))
+        #expect(!ToolCheck.isExecutableFile(dir.path))
+        #expect(!ToolCheck.isExecutableFile(dir.appendingPathComponent("gone").path))
+    }
+
+    @Test func test_expandedToolPaths_areTrimmed() {
+        let t = ToolPaths(gh: " /opt/homebrew/bin/gh\n", git: "/usr/bin/git ", claude: " ~/.local/bin/claude").expanded(home: "/Users/x")
+        #expect(t.gh == "/opt/homebrew/bin/gh" && t.git == "/usr/bin/git" && t.claude == Self.claude)
+    }
+
     // MARK: - Failure reason
 
     @Test func test_reason_missingBinary_namesPathAndFix() {
         #expect(FailureReason.line(#"failed("/Users/x/.local/bin/claude: No such file or directory")"#) == Self.line)
         #expect(FailureReason.line(#"launchFailed("/usr/bin/git: No such file or directory")"#)
             == "git not found at /usr/bin/git - set it in Settings > Tools")
+    }
+
+    @Test func test_reason_nonToolPath_isNotBlamedOnSettings() {
+        let lock = #"git("git --git-dir /r/.git fetch exited 128: fatal: cannot open '/r/.git/FETCH_HEAD': No such file or directory")"#
+        #expect(FailureReason.line(lock) == "git exited 128: fatal: cannot open '/r/.git/FETCH_HEAD': No such file or directory")
+        let token = #"auth("/Users/x/bin/token.sh: No such file or directory")"#
+        #expect(FailureReason.line(token) == token)
+    }
+
+    @Test func test_reason_gitFailure_keepsStderr() {
+        let options = String(repeating: "-c credential.helper= ", count: 8)
+        let text = #"git("git --git-dir /Users/x/repos/acme/web.git \#(options)fetch origin exited 128: fatal: unable to access 'https://github.com/acme/web/': Could not resolve host")"#
+        #expect(FailureReason.line(text) == "git exited 128: fatal: unable to access 'https://github.com/acme/web/': Could not resolve host")
     }
 
     @Test func test_reason_otherError_oneLineAtMost140() {

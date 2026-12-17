@@ -33,6 +33,13 @@ public struct MissingTool: Equatable, Sendable {
 }
 
 public enum ToolCheck {
+    /// An existing file, not a directory, that may be run; the pre-flight, Settings and `ClaudeCLI` all use it.
+    public static func isExecutableFile(_ path: String) -> Bool {
+        var isDir: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &isDir) && !isDir.boolValue
+            && FileManager.default.isExecutableFile(atPath: path)
+    }
+
     /// gh, git and claude, in that order, whose path is not an executable file.
     public static func missing(_ paths: ToolPaths, home: String, isExecutable: (String) -> Bool) -> [MissingTool] {
         [("gh", paths.gh), ("git", paths.git), ("claude", paths.claude)].compactMap {
@@ -42,7 +49,7 @@ public enum ToolCheck {
 
     /// Nil when the trimmed, `~`-expanded `path` is an executable file.
     public static func check(_ name: String, _ path: String, home: String, isExecutable: (String) -> Bool) -> MissingTool? {
-        let expanded = expandTilde(path.trimmingCharacters(in: .whitespacesAndNewlines), home: home)
+        let expanded = expandTool(path, home: home)
         guard !isExecutable(expanded) else { return nil }
         let detected = ToolDetector.detect(home: home, exists: isExecutable)
         let found = switch name {
@@ -90,8 +97,8 @@ public struct HealthChecker: Sendable {
     let slack: SlackAPI
     let jira: JiraAPI?
     let directoryExists: @Sendable (String) -> Bool
-    /// Whether a tool path is an executable file; nil checks no path.
-    let isExecutable: (@Sendable (String) -> Bool)?
+    /// Tool paths that are not executable files; empty when no file check is passed.
+    let missing: [MissingTool]
 
     public init(
         runner: CommandRunning, config: AgentConfig, env: [String: String], claude: ClaudeRunning, slack: SlackAPI,
@@ -109,7 +116,9 @@ public struct HealthChecker: Sendable {
         self.slack = slack
         self.jira = jira
         self.directoryExists = directoryExists
-        self.isExecutable = isExecutable
+        missing = isExecutable.map {
+            ToolCheck.missing(config.tools, home: FileManager.default.homeDirectoryForCurrentUser.path, isExecutable: $0)
+        } ?? []
     }
 
     public func run(now: Date) async -> HealthReport {
@@ -118,10 +127,6 @@ public struct HealthChecker: Sendable {
         async let slackLine = checkSlack(now: now)
         async let jiraLine = checkJira()
         return await HealthReport(gh: gh, claude: claudeLine, slack: slackLine, jira: jiraLine, missing: missing)
-    }
-
-    private var missing: [MissingTool] {
-        isExecutable.map { ToolCheck.missing(config.tools, home: NSHomeDirectory(), isExecutable: $0) } ?? []
     }
 
     /// The failed line of a tool whose path is not an executable file; a missing claude fails Slack and Jira too.

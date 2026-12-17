@@ -522,9 +522,10 @@ struct SettingsView: View {
     /// The path field, flagged when it is not an executable file, with the detected path as a one-click fix.
     @ViewBuilder private func toolPath(_ name: String, _ path: Binding<String>) -> some View {
         TextField(name, text: path)
-        if let missing = ToolCheck.check(name, path.wrappedValue, home: NSHomeDirectory(), isExecutable: {
-            FileManager.default.isExecutableFile(atPath: $0)
-        }) {
+        if let missing = ToolCheck.check(
+            name, path.wrappedValue, home: FileManager.default.homeDirectoryForCurrentUser.path,
+            isExecutable: ToolCheck.isExecutableFile
+        ) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Label(missing.line, systemImage: "xmark.circle.fill").font(.caption).foregroundStyle(.red)
                 Spacer(minLength: 12)
@@ -595,9 +596,8 @@ struct SettingsView: View {
     }
 
     private func detect() {
-        let found = ToolDetector.detect(home: FileManager.default.homeDirectoryForCurrentUser.path) {
-            FileManager.default.isExecutableFile(atPath: $0)
-        }
+        let found = ToolDetector.detect(
+            home: FileManager.default.homeDirectoryForCurrentUser.path, exists: ToolCheck.isExecutableFile)
         draft.ghPath = found.gh
         draft.gitPath = found.git
         draft.claudePath = found.claude

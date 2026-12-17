@@ -128,6 +128,7 @@ public actor TickEngine {
             cleanedUp = true
         }
 
+        let processor = PRProcessor(deps: deps, reactions: reactions)
         do {
             let window = SlackWindow.start(now: deps.clock())
             if window != self.window {
@@ -154,7 +155,6 @@ public actor TickEngine {
             let work = try workList(posts: posts, found: found, config: config, adopted: &adopted)
             summary.prsSeen = work.count
             reactions.newTick()
-            let processor = PRProcessor(deps: deps, reactions: reactions)
             for key in adopted {
                 if let record = try deps.state.record(key), record.state == .approved {
                     await processor.reactRecordingFailure(record, mode: config.mode)
@@ -162,7 +162,7 @@ public actor TickEngine {
             }
             summary.errors += await process(work, processor: processor, viewer: viewer, config: config)
             await processor.watchApproved(limit: 30)
-            if summary.slackConnected != false, !processor.claudeMissing {
+            if summary.slackConnected != false, !processor.toolMissing {
                 summary.errors += await processor.retryReactions(since: window, mode: config.mode)
             }
             for failure in processor.failedReactions where reportedReactions.insert(failure.post).inserted {
@@ -176,6 +176,7 @@ public actor TickEngine {
         } catch {
             fail(&summary, "tick: \(error)")
         }
+        await toolsFound(processor)
         finish(tickId, summary)
         return summary
     }
@@ -191,7 +192,13 @@ public actor TickEngine {
         quickRunning = true
         defer { running = false; quickRunning = false }
         if await toolMissing(config) { return TickSummary(skipped: true) }
+        let processor = PRProcessor(deps: deps, reactions: reactions)
+        let summary = await quickPass(config, processor)
+        await toolsFound(processor)
+        return summary
+    }
 
+    private func quickPass(_ config: AgentConfig, _ processor: PRProcessor) async -> TickSummary {
         var summary = TickSummary()
         do {
             if let left = try await deps.github.rateLimitRemaining(), left < Self.minRateRemaining {
@@ -206,7 +213,6 @@ public actor TickEngine {
             guard !work.isEmpty else { return summary }
             let viewer: String
             if let cached = self.viewer { viewer = cached } else { viewer = try await deps.github.viewerLogin() }
-            let processor = PRProcessor(deps: deps, reactions: reactions)
             summary.errors += await process(Array(work), processor: processor, viewer: viewer, config: config)
             summary.claudeRuns = processor.claudeRuns
             summary.usageLimitedUntil = try processor.usageLimitedUntil().flatMap { $0 > deps.clock() ? $0 : nil }
@@ -243,9 +249,16 @@ public actor TickEngine {
     private func toolMissing(_ config: AgentConfig) async -> Bool {
         guard let isExecutable = deps.isExecutable else { return false }
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let missing = ToolCheck.missing(config.tools, home: home, isExecutable: isExecutable).first
+        guard let missing = ToolCheck.missing(config.tools, home: home, isExecutable: isExecutable).first else { return false }
         await deps.noteMissing(missing)
-        return missing != nil
+        return true
+    }
+
+    /// After a run that passed the pre-flight: clears the missing-tool line unless a launch in it found a file gone,
+    /// so a check and a launch that disagree notify once, not once a run.
+    private func toolsFound(_ processor: PRProcessor) async {
+        guard deps.isExecutable != nil, !processor.toolMissing else { return }
+        await deps.noteMissing(nil)
     }
 
     /// One search per channel over today's window; `.notConnected` stops further reads but not the tick.
@@ -390,7 +403,7 @@ public actor TickEngine {
                     errors += finished(done.0, done.1)
                     active -= 1
                 }
-                if processor.claudeMissing { break }
+                if processor.toolMissing { break }
                 // Claimed only after the wait: a manual action may have claimed the key meanwhile.
                 guard claim(key) else { continue }
                 active += 1
