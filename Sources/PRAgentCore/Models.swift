@@ -37,6 +37,19 @@ public enum PRState: String, CaseIterable, Codable, Sendable {
     case closed
 }
 
+/// Why a PR was closed out unreviewed; stored in `prs.skip_reason` beside `state = closed`.
+public enum SkipReason: String, Codable, Sendable {
+    case repoArchived = "repo_archived"
+    case repoDeleted = "repo_deleted"
+
+    public var label: String {
+        switch self {
+        case .repoArchived: "skipped: repo archived"
+        case .repoDeleted: "skipped: repo deleted"
+        }
+    }
+}
+
 public enum EscalationReason: String, Codable, Sendable {
     case replyNotConvincing = "reply_not_convincing"
     case reviewDismissed = "review_dismissed"
@@ -216,6 +229,7 @@ public struct PRRecord: Equatable, Sendable {
     public var merged: Bool
     public var failures: Int
     public var lastError: String?
+    public var skipReason: SkipReason?
 
     /// Pasted by link: no Slack post to react on, and `author` is a GitHub login, not a listed poster.
     public var isAddedByHand: Bool { slackChannel.isEmpty && slackTs.isEmpty }
@@ -227,7 +241,7 @@ public struct PRRecord: Equatable, Sendable {
         diffLines: Int? = nil, lastSeenCommentId: Int64 = 0, firstSeenAt: Date,
         approvedAt: Date? = nil, approvedBy: Actor? = nil, autoApproved: Bool = false,
         closedAt: Date? = nil, merged: Bool = false, failures: Int = 0, lastError: String? = nil,
-        displayAuthor: String? = nil
+        displayAuthor: String? = nil, skipReason: SkipReason? = nil
     ) {
         self.key = key
         self.title = title
@@ -251,6 +265,7 @@ public struct PRRecord: Equatable, Sendable {
         self.merged = merged
         self.failures = failures
         self.lastError = lastError
+        self.skipReason = skipReason
     }
 }
 

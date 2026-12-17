@@ -18,6 +18,10 @@ extension TickEngine {
         reopened.approvedAt = nil
         reopened.approvedBy = nil
         reopened.autoApproved = false
+        if record.skipReason != nil {
+            reopened.skipReason = nil
+            reopened.closedAt = nil
+        }
         // The cursor goes first: a record reopened without it would have its old approval recovered.
         try deps.state.setCursor(Cursor.reopened(key), String(Int64(now.timeIntervalSince1970)))
         try deps.state.save(reopened)

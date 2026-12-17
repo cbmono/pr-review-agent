@@ -1,7 +1,7 @@
 import Foundation
 
 public enum Schema {
-    public static let version = 5
+    public static let version = 6
 
     public static func migrate(_ db: Database) throws {
         let current = try db.userVersion()
@@ -21,6 +21,7 @@ public enum Schema {
                     """)
                 for sql in v5Learnings { try db.execute(sql) }
             }
+            if current < 6 { try db.execute("ALTER TABLE prs ADD COLUMN skip_reason TEXT") }
             try db.execute("PRAGMA user_version = \(version)")
         }
     }

@@ -104,12 +104,14 @@ public struct HistoryStore: Sendable {
         /// When it was merged or closed; nil while open or not yet seen closed.
         public var closedAt: Date?
         public var merged: Bool
+        public var skipReason: SkipReason?
         public var id: String { key.id }
 
         public init(
             key: PRKey, title: String, author: String, verdict: String?, rounds: Int, claudeRuns: Int,
             tokens: Int, commentsPosted: Int, approvedAt: Date?, approvedBy: Actor?, autoApproved: Bool,
-            state: PRState, everRequestedChanges: Bool = false, closedAt: Date? = nil, merged: Bool = false
+            state: PRState, everRequestedChanges: Bool = false, closedAt: Date? = nil, merged: Bool = false,
+            skipReason: SkipReason? = nil
         ) {
             self.key = key
             self.title = title
@@ -126,6 +128,7 @@ public struct HistoryStore: Sendable {
             self.everRequestedChanges = everRequestedChanges
             self.closedAt = closedAt
             self.merged = merged
+            self.skipReason = skipReason
         }
     }
 
@@ -287,7 +290,8 @@ public struct HistoryStore: Sendable {
                 approvedBy: row.string("approved_by").flatMap(Actor.init(rawValue:)),
                 autoApproved: (row.int("auto_approved") ?? 0) != 0, state: state,
                 everRequestedChanges: (row.int("requested_changes") ?? 0) != 0,
-                closedAt: row.date("closed_at"), merged: (row.int("merged") ?? 0) != 0)
+                closedAt: row.date("closed_at"), merged: (row.int("merged") ?? 0) != 0,
+                skipReason: row.string("skip_reason").flatMap(SkipReason.init(rawValue:)))
         }
     }
 
