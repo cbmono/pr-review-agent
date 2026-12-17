@@ -72,6 +72,11 @@ func expandTilde(_ p: String, home: String) -> String {
     p == "~" ? home : p.hasPrefix("~/") ? home + p.dropFirst() : p
 }
 
+/// A tool path as every check and launch reads it: trimmed, then `~`-expanded.
+func expandTool(_ p: String, home: String) -> String {
+    expandTilde(p.trimmingCharacters(in: .whitespacesAndNewlines), home: home)
+}
+
 public struct SlackConfig: Codable, Equatable, Sendable {
     public var channels: [String]
     public var searchTool: String
@@ -173,7 +178,7 @@ public struct ToolPaths: Codable, Equatable, Sendable {
     public func expanded(home: String) -> ToolPaths {
         let dir = claudeConfigDir?.trimmingCharacters(in: .whitespacesAndNewlines)
         return ToolPaths(
-            gh: expandTilde(gh, home: home), git: expandTilde(git, home: home), claude: expandTilde(claude, home: home),
+            gh: expandTool(gh, home: home), git: expandTool(git, home: home), claude: expandTool(claude, home: home),
             claudeConfigDir: dir.flatMap { $0.isEmpty ? nil : expandTilde($0, home: home) })
     }
 }

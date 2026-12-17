@@ -81,6 +81,9 @@ On first launch open **Settings** and fill in:
   `slack.prAuthors`. Source owners join the orgs.
 - **Review areas:** Off, Comment or Block per area
 - **Mode:** `dry-run` (reviews and records everything, posts nothing) or `live`
+- **Tools:** the paths to `gh`, `git` and `claude`. A path that is not an executable file is flagged, with
+  **Use <path>** when the app finds the tool elsewhere; until it is fixed no run starts, nothing counts as a failed
+  review, and the menu and one notification name the missing path
 
 ## Separate accounts
 

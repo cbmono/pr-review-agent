@@ -179,6 +179,10 @@ struct MenuView: View {
         if model.paused {
             Notice(symbol: "pause.circle.fill", text: "Paused: ticks do nothing until resumed.", color: .gray)
         }
+        if let missing = model.snapshot.missingTool {
+            Notice(symbol: "wrench.and.screwdriver.fill", text: missing, color: .red,
+                   action: ("Settings", { show { openSettings() } }))
+        }
         if model.snapshot.slackConnected == false {
             Notice(symbol: "bolt.horizontal.circle.fill",
                    text: "Slack not connected — reconnect claude.ai Slack in Settings → Connectors", color: .orange)
@@ -300,6 +304,9 @@ private struct PRCard: View {
                             }
                             Text(row.title).font(.callout).lineLimit(1).truncationMode(.tail)
                             Text(row.detail).font(.caption).foregroundStyle(.secondary)
+                            if let reason = row.reason {
+                                Text(reason).font(.caption).foregroundStyle(.red).lineLimit(2)
+                            }
                         }
                     }
                     .contentShape(Rectangle())

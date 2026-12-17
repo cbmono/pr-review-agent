@@ -28,6 +28,7 @@ extension PRProcessor {
                 deps.log?.info("\(key.id) follow-up waits for the usage limit")
                 return
             }
+            if toolMissing { return }
             if trigger.newCommits, try await roundCapReached(&record, config: config) { return }
             guard try await judge(
                 &record, open, closed: closed, settled: settled, replies: replies, asked: asked, newCommits: trigger.newCommits,

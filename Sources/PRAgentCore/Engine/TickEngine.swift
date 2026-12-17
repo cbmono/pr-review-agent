@@ -19,6 +19,8 @@ public struct EngineDeps: Sendable {
     public var learnings: LearningStore?
     /// Runs the learning run; nil turns learning off.
     public var learner: LearnRunning?
+    /// Whether a tool path is an executable file; nil skips the tool check at the start of each run.
+    public var isExecutable: (@Sendable (String) -> Bool)?
 
     public init(
         github: GitHubAPI, slack: SlackAPI, reviewer: Reviewing, repos: RepoManaging, state: StateStore,
@@ -117,11 +119,16 @@ public actor TickEngine {
             finish(tickId, summary)
             return summary
         }
+        if await toolMissing(config) {
+            finish(tickId, summary)
+            return summary
+        }
         if !cleanedUp {
             await deps.repos.cleanupStale()
             cleanedUp = true
         }
 
+        let processor = PRProcessor(deps: deps, reactions: reactions)
         do {
             let window = SlackWindow.start(now: deps.clock())
             if window != self.window {
@@ -148,7 +155,6 @@ public actor TickEngine {
             let work = try workList(posts: posts, found: found, config: config, adopted: &adopted)
             summary.prsSeen = work.count
             reactions.newTick()
-            let processor = PRProcessor(deps: deps, reactions: reactions)
             for key in adopted {
                 if let record = try deps.state.record(key), record.state == .approved {
                     await processor.reactRecordingFailure(record, mode: config.mode)
@@ -156,7 +162,7 @@ public actor TickEngine {
             }
             summary.errors += await process(work, processor: processor, viewer: viewer, config: config)
             await processor.watchApproved(limit: 30)
-            if summary.slackConnected != false {
+            if summary.slackConnected != false, !processor.toolMissing {
                 summary.errors += await processor.retryReactions(since: window, mode: config.mode)
             }
             for failure in processor.failedReactions where reportedReactions.insert(failure.post).inserted {
@@ -170,6 +176,7 @@ public actor TickEngine {
         } catch {
             fail(&summary, "tick: \(error)")
         }
+        await toolsFound(processor)
         finish(tickId, summary)
         return summary
     }
@@ -184,7 +191,14 @@ public actor TickEngine {
         running = true
         quickRunning = true
         defer { running = false; quickRunning = false }
+        if await toolMissing(config) { return TickSummary(skipped: true) }
+        let processor = PRProcessor(deps: deps, reactions: reactions)
+        let summary = await quickPass(config, processor)
+        await toolsFound(processor)
+        return summary
+    }
 
+    private func quickPass(_ config: AgentConfig, _ processor: PRProcessor) async -> TickSummary {
         var summary = TickSummary()
         do {
             if let left = try await deps.github.rateLimitRemaining(), left < Self.minRateRemaining {
@@ -199,7 +213,6 @@ public actor TickEngine {
             guard !work.isEmpty else { return summary }
             let viewer: String
             if let cached = self.viewer { viewer = cached } else { viewer = try await deps.github.viewerLogin() }
-            let processor = PRProcessor(deps: deps, reactions: reactions)
             summary.errors += await process(Array(work), processor: processor, viewer: viewer, config: config)
             summary.claudeRuns = processor.claudeRuns
             summary.usageLimitedUntil = try processor.usageLimitedUntil().flatMap { $0 > deps.clock() ? $0 : nil }
@@ -230,6 +243,23 @@ public actor TickEngine {
     }
 
     // MARK: - Steps
+
+    /// True when gh, git or claude is not an executable file: the run ends before Slack, with no Claude call and no
+    /// failure counted. Checked every run, so reviews resume once the path exists.
+    private func toolMissing(_ config: AgentConfig) async -> Bool {
+        guard let isExecutable = deps.isExecutable else { return false }
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        guard let missing = ToolCheck.missing(config.tools, home: home, isExecutable: isExecutable).first else { return false }
+        await deps.noteMissing(missing)
+        return true
+    }
+
+    /// After a run that passed the pre-flight: clears the missing-tool line unless a launch in it found a file gone,
+    /// so a check and a launch that disagree notify once, not once a run.
+    private func toolsFound(_ processor: PRProcessor) async {
+        guard deps.isExecutable != nil, !processor.toolMissing else { return }
+        await deps.noteMissing(nil)
+    }
 
     /// One search per channel over today's window; `.notConnected` stops further reads but not the tick.
     private func readSlack(_ config: AgentConfig, _ summary: inout TickSummary) async -> [(channel: String, messages: [SlackMessage])] {
@@ -373,6 +403,7 @@ public actor TickEngine {
                     errors += finished(done.0, done.1)
                     active -= 1
                 }
+                if processor.toolMissing { break }
                 // Claimed only after the wait: a manual action may have claimed the key meanwhile.
                 guard claim(key) else { continue }
                 active += 1
@@ -452,7 +483,27 @@ public actor TickEngine {
     }
 }
 
+extension EngineDeps {
+    /// One notification per missing path; nil clears the cursor, so a later outage notifies again.
+    func noteMissing(_ tool: MissingTool?) async {
+        let said = try? state.cursor(Cursor.missingTool)
+        guard let tool else {
+            if said != nil { try? state.setCursor(Cursor.missingTool, nil) }
+            return
+        }
+        guard said != tool.line else { return }
+        try? state.setCursor(Cursor.missingTool, tool.line)
+        log?.error(tool.line)
+        await writer.notify(AgentNotification(
+            id: "tool_missing", title: "\(tool.name) not found", body: tool.line,
+            url: URL(fileURLWithPath: tool.found ?? tool.path).deletingLastPathComponent()), key: nil)
+    }
+}
+
 extension StateStore {
+    /// The menu banner for a tool path that is not an executable file; nil when every path is one.
+    public func missingToolLine() throws -> String? { try cursor(Cursor.missingTool) }
+
     /// The menu's CI line for a PR, as the last run saw it.
     public func ciNote(_ key: PRKey) throws -> CINote? { try cursor(Cursor.ci(key)).flatMap(CINote.init(encoded:)) }
 
@@ -510,6 +561,8 @@ enum Cursor {
     static let usageLimitedUntil = "usage_limited_until"
     /// Why Claude calls wait: "login" for an expired login; absent for a usage limit.
     static let waitReason = "claude_wait_reason"
+    /// `MissingTool.line` already notified; cleared once every tool path is an executable file.
+    static let missingTool = "missing_tool"
     /// Head SHA the "waiting for CI" comment was posted for.
     static func ciWaitSaid(_ key: PRKey) -> String { "ci_wait_said:\(key.id)" }
     /// `<ticket key>|<text>` read for the PR; empty text when the ticket could not be read.

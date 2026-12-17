@@ -80,7 +80,15 @@ struct HistoryView: View {
                 .help(row.key.url.absoluteString)
             }
             .width(min: 170, ideal: 210)
-            TableColumn("Title") { (row: Row) in Text(row.title).lineLimit(1) }.width(min: 140, ideal: 200)
+            TableColumn("Title") { (row: Row) in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(row.title).lineLimit(1)
+                    if let failure = row.failure {
+                        Text(failure).font(.caption).foregroundStyle(.red).lineLimit(2).help(failure)
+                    }
+                }
+            }
+            .width(min: 140, ideal: 200)
             TableColumn("Author") { (row: Row) in Text(row.author).foregroundStyle(.secondary).lineLimit(1) }.width(min: 70, ideal: 90)
             TableColumn("Verdict") { (row: Row) in Text(row.verdictLabel).foregroundStyle(.secondary).lineLimit(1) }.width(min: 80, ideal: 110)
             Group {

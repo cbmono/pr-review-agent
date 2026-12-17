@@ -474,9 +474,9 @@ struct SettingsView: View {
 
     @ViewBuilder private var tools: some View {
         Section("Paths") {
-            TextField("gh", text: $draft.ghPath)
-            TextField("git", text: $draft.gitPath)
-            TextField("claude", text: $draft.claudePath)
+            toolPath("gh", $draft.ghPath)
+            toolPath("git", $draft.gitPath)
+            toolPath("claude", $draft.claudePath)
         }
         Section {
             TextField("Config directory", text: $draft.claudeConfigDir, prompt: Text("~/.claude"))
@@ -505,6 +505,9 @@ struct SettingsView: View {
             }
             if let report {
                 line("GitHub", report.gh)
+                if let git = report.missing.first(where: { $0.name == "git" }) {
+                    line("git", CheckLine(ok: false, detail: git.line))
+                }
                 line("Claude", report.claude)
                 line("Slack", report.slack)
                 line("Jira", report.jira)
@@ -515,6 +518,21 @@ struct SettingsView: View {
     }
 
     // MARK: - Pieces
+
+    /// The path field, flagged when it is not an executable file, with the detected path as a one-click fix.
+    @ViewBuilder private func toolPath(_ name: String, _ path: Binding<String>) -> some View {
+        TextField(name, text: path)
+        if let missing = ToolCheck.check(
+            name, path.wrappedValue, home: FileManager.default.homeDirectoryForCurrentUser.path,
+            isExecutable: ToolCheck.isExecutableFile
+        ) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Label(missing.line, systemImage: "xmark.circle.fill").font(.caption).foregroundStyle(.red)
+                Spacer(minLength: 12)
+                if let found = missing.found { Button("Use \(found)") { path.wrappedValue = found } }
+            }
+        }
+    }
 
     /// A one-per-line editor that reads as part of the grouped form.
     private func orgs(text: Binding<String>, prompt: String? = nil) -> some View {
@@ -578,9 +596,8 @@ struct SettingsView: View {
     }
 
     private func detect() {
-        let found = ToolDetector.detect(home: FileManager.default.homeDirectoryForCurrentUser.path) {
-            FileManager.default.isExecutableFile(atPath: $0)
-        }
+        let found = ToolDetector.detect(
+            home: FileManager.default.homeDirectoryForCurrentUser.path, exists: ToolCheck.isExecutableFile)
         draft.ghPath = found.gh
         draft.gitPath = found.git
         draft.claudePath = found.claude

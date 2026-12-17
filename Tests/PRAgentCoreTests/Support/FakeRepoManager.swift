@@ -21,6 +21,12 @@ final class FakeRepoManager: RepoManaging, @unchecked Sendable {
         set { lock.withLock { _ancestors = newValue } }
     }
     /// Thrown by every `prepare` call while set.
+    private var _onPrepare: (@Sendable () -> Void)?
+    /// Runs at the start of every `prepare`, before `prepareError` is thrown.
+    var onPrepare: (@Sendable () -> Void)? {
+        get { lock.withLock { _onPrepare } }
+        set { lock.withLock { _onPrepare = newValue } }
+    }
     var prepareError: GitHubError? {
         get { lock.withLock { _prepareError } }
         set { lock.withLock { _prepareError = newValue } }
@@ -39,6 +45,7 @@ final class FakeRepoManager: RepoManaging, @unchecked Sendable {
     }
 
     func prepare(_ key: PRKey, headSha: String, baseRef: String) async throws -> URL {
+        onPrepare?()
         if let error = prepareError { throw error }
         return worktree
     }
